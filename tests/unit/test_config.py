@@ -66,3 +66,8 @@ def test_live_config_keeps_last_good_value_if_file_is_broken(store, tmp_path):
     live = LiveConfig("payments", tmp_path, min_interval_s=0)
     (tmp_path / "payments.json").write_text("{not json")
     assert live.get() == DEFAULTS["payments"]
+
+
+def test_config_files_are_world_readable(store, tmp_path):
+    store.deploy("orders", {"extra_latency_ms": 1}, reason="r", author="ci")
+    assert (tmp_path / "orders.json").stat().st_mode & 0o044 == 0o044
