@@ -1,0 +1,41 @@
+[project]
+name = "sre-agent"
+version = "0.1.0"
+description = "An AI SRE agent that diagnoses and safely remediates incidents using a local LLM"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7",
+    "httpx>=0.27",
+    "docker>=7.1",
+]
+
+[project.optional-dependencies]
+# Needed to run the demo services' unit tests on the host (the services
+# themselves run in Docker with demo/requirements.txt).
+demo = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "prometheus-client>=0.20",
+    "psycopg[binary]>=3.2",
+    "redis>=5.0",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["demo", "."]
+testpaths = ["tests"]
+markers = ["live: needs the Docker Compose stack running (run with: pytest -m live)"]
+addopts = "-m 'not live'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["common", "gateway", "orders", "payments", "inventory", "loadgen", "injector", "agent", "baseline", "eval"]
