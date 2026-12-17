@@ -1,0 +1,57 @@
+# Alert rules = the agent's "pager". Thresholds are deliberately simple.
+# `for:` windows stop one bad scrape from paging anyone (and make false alarms rarer).
+groups:
+  - name: sre-demo
+    rules:
+      - alert: ServiceDown
+        expr: up{job="services"} == 0
+        for: 15s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} is not answering /metrics"
+
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_requests_total{status=~"5.."}[1m]))
+            / sum by (service) (rate(http_requests_total[1m])) > 0.10
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} 5xx rate is {{ $value | humanizePercentage }}"
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (service, le) (rate(http_request_duration_seconds_bucket[1m]))) > 0.5
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} p95 latency is {{ $value | humanizeDuration }}"
+
+      - alert: HighCPU
+        expr: rate(process_cpu_seconds_total{job="services"}[1m]) > 0.8
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} is using {{ $value | humanizePercentage }} of a CPU"
+
+      - alert: HighMemory
+        expr: process_resident_memory_bytes{job="services"} > 180e6
+        for: 10s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} resident memory is {{ $value | humanize1024 }}B (limit 256MiB)"
+
+      - alert: DependencyDown
+        expr: dependency_up == 0
+        for: 15s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} cannot reach {{ $labels.dependency }}"
+
+      - alert: ErrorLogSpike
+        expr: sum by (service) (rate(log_messages_total{level=~"ERROR|CRITICAL"}[1m])) > 1
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} is logging {{ $value | humanize }} errors/s"
