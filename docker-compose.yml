@@ -90,6 +90,7 @@ services:
       - --storage.tsdb.retention.time=2d
     volumes:
       - ./demo/prometheus:/etc/prometheus:ro
+      - ./runs/prom-targets:/prom-targets:ro   # extra replicas written by scale_service
     ports: ["9090:9090"]
 
   grafana:

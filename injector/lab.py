@@ -27,6 +27,7 @@ SERVICE_URLS = {
 }
 PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
 EXTRA_REPLICA_LABEL = "sre-demo.extra-replica"
+PROM_TARGETS_DIR = REPO_ROOT / "runs" / "prom-targets"
 
 
 class Lab:
@@ -115,6 +116,8 @@ class Lab:
     def reset(self, wait: bool = True, timeout_s: float = 240.0) -> bool:
         """Undo every scenario: faults off, config back to defaults, everything running."""
         self.config.reset()
+        for target_file in PROM_TARGETS_DIR.glob("*.json"):
+            target_file.unlink()
         for c in self.project_containers():
             if EXTRA_REPLICA_LABEL in c.labels:
                 c.remove(force=True)

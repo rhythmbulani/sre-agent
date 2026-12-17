@@ -6,13 +6,20 @@ rule_files:
   - alerts.yml
 
 scrape_configs:
+  # Targets are container names, not service names: a service name can resolve
+  # to several replicas (after scale_service), and scraping a different replica
+  # each time would make counters jump around.
   - job_name: services
     static_configs:
-      - targets: ["gateway:8000"]
+      - targets: ["sre-demo-gateway-1:8000"]
         labels: { service: gateway }
-      - targets: ["orders:8000"]
+      - targets: ["sre-demo-orders-1:8000"]
         labels: { service: orders }
-      - targets: ["payments:8000"]
+      - targets: ["sre-demo-payments-1:8000"]
         labels: { service: payments }
-      - targets: ["inventory:8000"]
+      - targets: ["sre-demo-inventory-1:8000"]
         labels: { service: inventory }
+    # Extra replicas created by scale_service are written here at runtime.
+    file_sd_configs:
+      - files: ["/prom-targets/*.json"]
+        refresh_interval: 5s
