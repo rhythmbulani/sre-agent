@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 # The demo services run in Docker; on the host we only install the tooling packages.
-include = ["injector*"]
+include = ["injector*", "agent*"]
 
 [project]
 name = "sre-agent"
