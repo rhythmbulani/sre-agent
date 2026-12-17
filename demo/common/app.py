@@ -110,9 +110,15 @@ def create_app(
         faults: FaultState = app.state.faults
         delay = faults.extra_latency_s(int(cfg.get("extra_latency_ms", 0)))
         if delay:
+            await request.body()  # read (and cache) the body so only a disconnect is left
             await asyncio.sleep(delay)
 
-        if faults.should_fail(float(cfg.get("error_rate", 0.0))):
+        if delay and await request.is_disconnected():
+            # The caller gave up (e.g. gateway timeout) while we were slow. Record it
+            # like nginx does, as 499, so it's visible as "caller timed out" evidence.
+            response = JSONResponse({"error": "client closed request"}, status_code=499)
+            log.warning("client closed request before response was sent", extra={"path": path})
+        elif faults.should_fail(float(cfg.get("error_rate", 0.0))):
             response = JSONResponse({"error": fault_error_message}, status_code=500)
             log.error(fault_error_message, extra={"path": path, "status": 500})
         else:
