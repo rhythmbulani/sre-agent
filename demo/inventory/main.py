@@ -22,6 +22,9 @@ cache = redis.Redis.from_url(REDIS_URL, socket_timeout=1, socket_connect_timeout
 
 app = create_app("inventory", dependencies={"postgres": db.check, "redis": cache.ping})
 log = app.state.log
+# Lets the connection-leak fault (S07 variants) open real connections here too.
+app.state.faults.open_db_connection = db.connect
+app.state.faults.close_db_connection = db.release
 
 
 class ReserveRequest(BaseModel):

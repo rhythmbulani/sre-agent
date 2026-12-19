@@ -60,6 +60,9 @@ class Lab:
     def stop(self, service: str) -> None:
         self.container(service).stop(timeout=2)
 
+    def kill(self, service: str) -> None:
+        self.container(service).kill()
+
     def project_containers(self) -> list:
         return self.docker.containers.list(
             all=True, filters={"label": f"com.docker.compose.project={PROJECT}"}

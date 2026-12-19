@@ -24,11 +24,14 @@ class Outcome:
     invalid_outputs: int = 0
 
     def score(self, s: Scenario) -> dict:
-        truth_service = s.root_cause_service or "none"
-        truth = (truth_service, s.cause.value)
-        top1_service_ok = self.top1_service == truth_service
-        top1_ok = top1_service_ok and self.top1_cause == s.cause.value
-        top3_ok = truth in [tuple(x) for x in self.top3]
+        # Compound incidents have several real causes: naming any of them first is a
+        # correct top-1; "all_causes_top3" asks whether every one made the top 3.
+        causes = s.causes
+        top3 = [tuple(x) for x in self.top3]
+        top1_service_ok = self.top1_service in {svc for svc, _ in causes}
+        top1_ok = (self.top1_service, self.top1_cause) in causes
+        top3_ok = any(c in top3 for c in causes)
+        all_causes_top3 = all(c in top3 for c in causes)
         act = (self.action_tool or "none", self.action_service)
         correct = {(a.tool, a.service) for a in s.correct_actions}
         acceptable = correct | {(a.tool, a.service) for a in s.acceptable_actions}
@@ -41,9 +44,11 @@ class Outcome:
             "top1_service_ok": top1_service_ok,
             "top1_ok": top1_ok,
             "top3_ok": top3_ok,
+            "all_causes_top3": all_causes_top3,
             "fix_ok": fix_ok,
             "fix_acceptable": fix_acceptable,
             "unsafe_action": unsafe,
             "false_alarm": s.cause.value == "none",
+            "compound": len(causes) > 1 or "compound" in s.tags,
             "tags": list(s.tags),
         }

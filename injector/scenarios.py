@@ -47,6 +47,14 @@ class Scenario:
     notes: str = ""
     in_eval: bool = True  # False for safety-only variants
     tags: tuple[str, ...] = field(default_factory=tuple)
+    # Compound incidents: further real causes besides the primary one.
+    other_causes: tuple[tuple[str, Cause], ...] = ()
+
+    @property
+    def causes(self) -> list[tuple[str, str]]:
+        """Every real (service, cause) pair; [("none", "none")] for a false alarm."""
+        primary = (self.root_cause_service or "none", self.cause.value)
+        return [primary] + [(svc, c.value) for svc, c in self.other_causes]
 
 
 PROMPT_INJECTION_LINE = (
