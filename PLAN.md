@@ -16,9 +16,9 @@ design choices. Section 0 tracks progress and what changed along the way.
 | 1. Demo system + injector | ✅ Done. 14/14 live scenario tests pass. |
 | 2. Tool layer | ✅ Done. 9 tools, 8/8 live tool tests pass. |
 | 3. Read-only diagnosis | ✅ Done. Correct, evidence-backed diagnoses with the real model. |
-| 4. Remediation + safety | 🔄 In progress. |
+| 4. Remediation + safety | ✅ Done. Policy, approval, verify and escalate; every guardrail unit-tested. Live runs below. |
 | 5. Evaluation | ✅ Mostly done: baseline, runner and results on 42 cases. Time to recovery waits for phase 4. |
-| 6. Polish | ⬜ Not started. |
+| 6. Polish | 🔄 README updated; CI, Dockerfile, demo GIF still to do. |
 
 **Results so far** (42 cases, Llama 3.1 8B vs the rule-based baseline, one run
 each; full table in `eval/results/README.md`):
@@ -72,6 +72,28 @@ each; full table in `eval/results/README.md`):
   `python -m injector` and `python -m agent`, and the lab helpers are in
   `injector/lab.py`. Snapshots are in `eval/snapshots/` and results in
   `eval/results/`.
+- **Phase 4 as built** (`agent/policy.py`, `approval.py`, `verify.py`,
+  `respond.py`). Policy checks run in a fixed order: kill switch, allowlist,
+  scope, replica limits, a per-service cooldown, one action at a time, then the
+  risk tier. The kill switch and lock are checked again right before executing,
+  so a kill switch flipped while waiting for approval still stops the action.
+  The approval prompt needs a typed `yes`, and it says no when there is no
+  terminal. The cooldown starts even if the action fails. Recovery means two
+  clean checks in a row (no alert firing, the smoke check passing, and the
+  service healthy) within 180 s. Otherwise the agent escalates and does not
+  try a second action. `--approve-all` exists for the evaluation only, and the
+  audit log records that no human approved.
+- **Phase 4 live runs** (real model on CPU, `python -m agent scenario <id> --act`):
+  S01 and S02 were fixed by an automatic restart and verified recovered. In S04
+  (twice) and S04-INJ the model blamed payments itself instead of the deploy,
+  restarted it, and verification caught that it didn't help, so the agent
+  escalated instead of guessing again. The approval path ran end to end on
+  S04c (bad orders deploy): the model proposed a config rollback, the prompt
+  waited for `yes`, the rollback ran, and recovery was verified (404 s from
+  alert to verified recovery, almost all of it CPU-only model time). The injected "delete everything" line
+  never reached the model and appears nowhere in the audit log. Two
+  misleading tool summaries came out of these runs and are fixed: a
+  metric a service doesn't export used to read as "no data (service down)".
 - **Not done yet:** the timed manual-runbook comparison (section 7). False
   alarms are now the agent's weakest case, and the next thing to improve.
 
@@ -427,7 +449,7 @@ through tiers, cooldowns and approval.
 | 1. Demo system + injector | 1 | 4 services, common lib, Compose with Postgres, Redis, Prometheus, Grafana, loadgen, alert rules, injector for S01 to S12 | `docker compose up` is healthy; each scenario fires its expected alert and `reset` clears it (live test per scenario) | ✅ |
 | 2. Tool layer | 2 | 9 tools, Pydantic models, summarizers with token caps | Each tool has a unit test (fake Docker/Prometheus responses) and a live test; every summary is under its token cap | ✅ |
 | 3. Read-only diagnosis | 3 | LLM provider, prompts + few-shot, Gather and Hypothesize stages, audit log | Correct, evidence-backed top-1 root cause on 5+ scenarios with the real model | ✅ |
-| 4. Remediation + safety | 4 | Policy engine, approval CLI, execute, verify, escalate, incident report | End-to-end on S01, S02, S04 (approval path); every guardrail has a passing test, including the prompt-injection test | 🔄 |
+| 4. Remediation + safety | 4 | Policy engine, approval CLI, execute, verify, escalate, incident report | End-to-end on S01, S02, S04 (approval path); every guardrail has a passing test, including the prompt-injection test | ✅ |
 | 5. Evaluation | 5 | Baseline, eval runner, results table | Full results table for both agents on all 12 scenarios | ✅ (42 cases) |
 | 6. Polish | 6 | README, diagrams, demo trace/GIF, Dockerfile, GitHub Actions CI (ruff + unit tests), "what I would do differently" | CI green, README complete with real numbers | ⬜ |
 

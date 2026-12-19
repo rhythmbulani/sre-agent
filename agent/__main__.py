@@ -50,7 +50,8 @@ def print_result(r: InvestigationResult, act: bool = False) -> None:
         f"cost: {r.steps} model calls, {r.tokens} tokens, {r.seconds:.0f}s, "
         f"{r.invalid_outputs} invalid outputs"
     )
-    print(f"report: {r.report_path}")
+    if not act:
+        print(f"report: {r.report_path}")
 
 
 def print_response(res) -> None:
