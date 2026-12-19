@@ -40,6 +40,10 @@ class Escalation(Exception):
     """Stop and hand over to a human, with a reason."""
 
 
+class InvalidOutput(Escalation):
+    """The model's output was invalid twice in a row for one stage."""
+
+
 @dataclass
 class InvestigationResult:
     incident: Incident
@@ -127,7 +131,17 @@ class Investigator:
                     self.incident, self.observations, left, self.s.prompt_token_budget
                 )
 
-            step = self._ask("gather", build, GatherStep, self._check_gather)
+            try:
+                step = self._ask("gather", build, GatherStep, self._check_gather)
+            except InvalidOutput:
+                # Gathering is optional: with the triage evidence we can still diagnose.
+                # (A diagnosis that is invalid twice does escalate.)
+                self._note(
+                    "gather stopped: invalid tool request twice, diagnosing with "
+                    "the evidence so far"
+                )
+                self.audit.write("gather_abandoned", reason="invalid output twice")
+                return
             self.audit.write("thought", stage="gather", text=step.thought)
             if step.decision == "done":
                 self._note(f"model finished gathering after {calls} call(s)")
@@ -201,7 +215,7 @@ class Investigator:
             self.audit.write("llm_invalid", stage=stage, attempt=attempt, error=error, raw=raw)
             self._note(f"{stage}: invalid model output (attempt {attempt}): {error}")
             messages = retry_messages(messages, raw, error)
-        raise Escalation(f"model gave invalid {stage} output twice")
+        raise InvalidOutput(f"model gave invalid {stage} output twice")
 
     def _check_caps(self) -> None:
         if self.steps >= self.s.max_steps:

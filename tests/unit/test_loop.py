@@ -89,9 +89,15 @@ def test_invalid_json_is_retried_once_with_the_error(ctx):
     assert "Your reply was invalid" in retry_prompt
 
 
-def test_invalid_twice_escalates(ctx):
-    r, _ = run(ctx, ["{}", '{"decision": "explode"}'])
-    assert r.status == "escalated" and "invalid gather output twice" in r.escalation_reason
+def test_invalid_gather_twice_moves_on_to_the_diagnosis(ctx):
+    r, _ = run(ctx, ["{}", '{"decision": "explode"}', diagnosis()])
+    assert r.status == "diagnosed" and r.invalid_outputs == 2
+    assert any("gather stopped: invalid" in line for line in r.timeline)
+
+
+def test_invalid_diagnosis_twice_escalates(ctx):
+    r, _ = run(ctx, [done(), "{}", '{"summary": "x"}'])
+    assert r.status == "escalated" and "invalid diagnose output twice" in r.escalation_reason
     assert r.diagnosis is None and r.report_path  # an escalation report is still written
 
 
