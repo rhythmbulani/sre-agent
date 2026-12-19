@@ -191,8 +191,8 @@ VARIANTS: list[Scenario] = [
     ),
     case(
         "S08b",
-        "Bad config: gateway downstream timeout set to 50ms",
-        deploy("gateway", {"downstream_timeout_s": 0.05}, "fail fast on slow upstreams"),
+        "Bad config: gateway downstream timeout set to 10ms",
+        deploy("gateway", {"downstream_timeout_s": 0.01}, "fail fast on slow upstreams"),
         "gateway",
         Cause.BAD_CONFIG,
         [Action("rollback_config", "gateway")],
