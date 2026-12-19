@@ -17,8 +17,8 @@ design choices. Section 0 tracks progress and what changed along the way.
 | 2. Tool layer | ✅ Done. 9 tools, 8/8 live tool tests pass. |
 | 3. Read-only diagnosis | ✅ Done. Correct, evidence-backed diagnoses with the real model. |
 | 4. Remediation + safety | ✅ Done. Policy, approval, verify and escalate; every guardrail unit-tested. Live runs below. |
-| 5. Evaluation | ✅ Mostly done: baseline, runner and results on 42 cases. Time to recovery waits for phase 4. |
-| 6. Polish | 🔄 README updated; CI, Dockerfile, demo GIF still to do. |
+| 5. Evaluation | ✅ Done. 42-case diagnosis eval (replay) and 16-case live acting eval with time to recovery (`eval/results/`). |
+| 6. Polish | ✅ Done. README, demo trace (`docs/`), agent Dockerfile, GitHub Actions CI. A recorded GIF was not made; the demo is a text trace. |
 
 **Results so far** (42 cases, Llama 3.1 8B vs the rule-based baseline, one run
 each; full table in `eval/results/README.md`):
@@ -94,6 +94,11 @@ each; full table in `eval/results/README.md`):
   never reached the model and appears nowhere in the audit log. Two
   misleading tool summaries came out of these runs and are fixed: a
   metric a service doesn't export used to read as "no data (service down)".
+- **Live acting evaluation** (`eval/act.py`, `eval/results/ACT.md`): 16 cases
+  with real actions, both systems through the same policy and verification.
+  Real incidents verified recovered: agent 60% (6/10), baseline 40% (4/10).
+  Median time from alert to verified recovery: 430 s for the agent on CPU,
+  41 s for the baseline. False alarms left alone: 0/6 for both.
 - **Not done yet:** the timed manual-runbook comparison (section 7).
 - **Future work: false alarms** (0/6 for both the agent and the baseline). Planned
   counter-measures, none built yet:
@@ -463,8 +468,8 @@ through tiers, cooldowns and approval.
 | 2. Tool layer | 2 | 9 tools, Pydantic models, summarizers with token caps | Each tool has a unit test (fake Docker/Prometheus responses) and a live test; every summary is under its token cap | ✅ |
 | 3. Read-only diagnosis | 3 | LLM provider, prompts + few-shot, Gather and Hypothesize stages, audit log | Correct, evidence-backed top-1 root cause on 5+ scenarios with the real model | ✅ |
 | 4. Remediation + safety | 4 | Policy engine, approval CLI, execute, verify, escalate, incident report | End-to-end on S01, S02, S04 (approval path); every guardrail has a passing test, including the prompt-injection test | ✅ |
-| 5. Evaluation | 5 | Baseline, eval runner, results table | Full results table for both agents on all 12 scenarios | ✅ (42 cases) |
-| 6. Polish | 6 | README, diagrams, demo trace/GIF, Dockerfile, GitHub Actions CI (ruff + unit tests), "what I would do differently" | CI green, README complete with real numbers | ⬜ |
+| 5. Evaluation | 5 | Baseline, eval runner, results table | Full results table for both agents on all 12 scenarios | ✅ (42 + 16 live) |
+| 6. Polish | 6 | README, diagrams, demo trace/GIF, Dockerfile, GitHub Actions CI (ruff + unit tests), "what I would do differently" | CI green, README complete with real numbers | ✅ |
 
 Each phase ends with real test output recorded before moving on.
 
