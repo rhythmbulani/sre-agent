@@ -38,8 +38,9 @@ def _iso_to_epoch(iso: str) -> float | None:
 class QueryMetrics(Tool):
     name = "query_metrics"
     description = (
-        "Summarize one named metric over the last N minutes, for one service or "
-        "all. Metrics: " + ", ".join(METRICS) + "."
+        "Summarize one named metric over the last N minutes, for one app service or all "
+        "(omit service to compare services, e.g. db_connections to see who holds Postgres "
+        "connections). Metrics: " + ", ".join(METRICS) + "."
     )
     risk = Risk.READ
 
