@@ -276,3 +276,14 @@ def test_incident_window_clamps_log_and_metric_lookback(tmp_path):
     assert ctx.clamp_minutes(30, minimum=3) == 3
     ctx.not_before = None
     assert ctx.clamp_minutes(30) == 30
+
+
+def test_dependency_up_for_a_leaf_service_is_not_reported_as_down(tmp_path):
+    from agent.tools import parse_call
+    from tests.unit.fakes import make_ctx
+
+    ctx = make_ctx(tmp_path)
+    tool, args = parse_call("query_metrics", {"metric": "dependency_up", "service": "payments"})
+    out = tool(args, ctx).summary
+    assert "calls no other service" in out and "no data" not in out
+    assert ctx.prom.queries == []

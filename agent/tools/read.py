@@ -21,7 +21,8 @@ from agent.tools.base import (
     ToolOutput,
 )
 
-MetricName = Literal[tuple(METRICS)]  # type: ignore[valid-type]
+MetricName = Literal[tuple(METRICS)]
+NO_DEPENDENCIES = {"payments"}  # leaf service in the demo: it calls nothing  # type: ignore[valid-type]
 
 
 def _ago(epoch: float, now: float | None = None) -> str:
@@ -50,6 +51,13 @@ class QueryMetrics(Tool):
         minutes: int = Field(10, ge=1, le=60)
 
     def run(self, args: Input, ctx: ToolContext) -> ToolOutput:
+        if args.metric == "dependency_up" and args.service in NO_DEPENDENCIES:
+            # "no data" here once read as "payments is down" to the model (live S04 run).
+            return ToolOutput(
+                ok=True,
+                summary=f"{args.service} calls no other service, so it has no dependency_up "
+                "series. This says nothing about whether it is up: use get_service_status.",
+            )
         query = build_query(args.metric, args.service)
         minutes = ctx.clamp_minutes(args.minutes, minimum=3)
         series = ctx.prom.query_range(query, minutes)
