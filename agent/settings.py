@@ -32,6 +32,15 @@ class Settings(BaseModel):
     max_incident_seconds: float = 600.0
     prompt_token_budget: int = 6_000  # estimated tokens per prompt; must fit num_ctx
 
+    # Acting (phase 4). The kill switch is checked again right before every action.
+    kill: bool = False  # SRE_AGENT_KILL=1 refuses every write action
+    kill_file: Path = REPO_ROOT / "runs" / "KILL"  # so does this file existing
+    cooldown_s: float = 300.0  # per service, after any write action on it
+    lock_stale_s: float = 900.0  # an action lock older than this is from a dead process
+    verify_timeout_s: float = 180.0  # how long recovery may take before escalating
+    verify_poll_s: float = 5.0
+    verify_passes: int = 2  # consecutive healthy checks needed to call it recovered
+
     # Limits on what tools return to the model
     max_tool_tokens: int = 300
     http_timeout_s: float = 5.0
