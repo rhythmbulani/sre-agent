@@ -39,6 +39,7 @@ markers = ["live: needs the Docker Compose stack running (run with: pytest -m li
 addopts = "-m 'not live'"
 
 [tool.ruff]
+extend-exclude = ["notebooks"]
 line-length = 100
 target-version = "py311"
 
