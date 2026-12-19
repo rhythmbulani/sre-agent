@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[demo,dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      # Unit tests only: no Docker stack and no LLM needed (live tests are marked and skipped).
+      - run: pytest -q
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the agent image
+        run: docker build -t sre-agent .
+      - name: Build the demo services image
+        run: docker build -t sre-demo/app:latest demo
+      - name: Agent image starts
+        run: docker run --rm --entrypoint python sre-agent -c "import agent.respond, agent.policy; print('ok')"
