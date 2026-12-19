@@ -1,0 +1,8 @@
+.git
+.venv
+runs
+**/__pycache__
+*.egg-info
+notebooks
+tests
+eval/snapshots
