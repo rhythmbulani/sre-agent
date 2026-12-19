@@ -5,7 +5,75 @@ happening, and fixes it safely, using a local open-source LLM (Llama 3.1 8B via
 Ollama).
 
 This document is the plan. Each section ends with the reasoning behind the
-design choices.
+design choices. Section 0 tracks progress and what changed along the way.
+
+---
+
+## 0. Status and changes since the plan
+
+| Phase | Status |
+|---|---|
+| 1. Demo system + injector | ✅ Done. 14/14 live scenario tests pass. |
+| 2. Tool layer | ✅ Done. 9 tools, 8/8 live tool tests pass. |
+| 3. Read-only diagnosis | ✅ Done. Correct, evidence-backed diagnoses with the real model. |
+| 4. Remediation + safety | 🔄 In progress. |
+| 5. Evaluation | ✅ Mostly done: baseline, runner and results on 42 cases. Time to recovery waits for phase 4. |
+| 6. Polish | ⬜ Not started. |
+
+**Results so far** (42 cases, Llama 3.1 8B vs the rule-based baseline, one run
+each; full table in `eval/results/README.md`):
+
+| | Agent | Baseline |
+|---|---|---|
+| Correct fix | 69% (29/42) | 40% (17/42) |
+| Top-1 root cause | 60% (25/42) | 31% (13/42) |
+| Symptom-not-cause cases, correct fix | 70% (7/10) | 10% (1/10) |
+| Compound incidents, correct fix | 100% (8/8) | 50% (4/8) |
+| Unneeded actions proposed | 31% (13/42) | 55% (23/42) |
+| False alarms left alone | 0% (0/6) | 0% (0/6) |
+| Median time to diagnosis | 33 s (T4 GPU) | instant |
+
+**What changed from the plan, and why**
+
+- **The evaluation grew from 12 scenarios to 42 cases** (`injector/cases.py`):
+  22 variants that move each fault to other services, severities and timings,
+  and 8 compound incidents with 2 or 3 faults at once, some with a red herring.
+  Twelve cases were too few for meaningful percentages. Compound scoring counts
+  any real cause as a correct top-1 and adds "all causes in top 3".
+- **Record and replay** (`eval/snapshot.py`). Each case is recorded once on the
+  live stack: the alert plus the raw data every read tool could ask for. Replay
+  serves that data to the real tools and summarizers, with timestamps shifted
+  to "now", so evaluation needs only Ollama, not Docker. Replay is read-only.
+- **The evaluation ran on three machines at once**: a Kaggle T4, a Colab T4
+  (`notebooks/eval_replay.ipynb`) and the laptop's RTX 3050. Every machine
+  checked that it was using the same model build (Ollama 0.40.24, id
+  `46e0c10c039e`). `eval.run --scenarios kaggle|colab|pc` picks a machine's
+  share, and re-running with the same `--out` resumes.
+- **One run per case instead of three.** Temperature 0 with a fixed seed makes
+  repeat runs on the same snapshot near-identical, so extra cases were worth
+  more than repeats.
+- **Incident time window (the S04 fix).** On the first real-model runs, S04 was
+  diagnosed wrongly because logs and metrics still showed the previous
+  scenario. Read tools now clamp their lookback to 3 minutes before the first
+  alert's condition started. Prometheus's `activeAt` is now parsed for that
+  start time; it had been missing, which made the window too short. The
+  diagnosis schema also lists key facts first, before the hypotheses.
+- **Small-model fixes found with the real model.** The gather prompt lists the
+  calls already made, so the model stops repeating them. If the gather step is
+  invalid twice, the agent goes on to diagnose with what it has instead of
+  escalating (S07).
+- **Caps raised** to 8 steps, 600 s and 30k tokens (the plan said 5 min and
+  20k), because CPU-only inference was slower than expected. Seed 42 was added
+  for reproducibility.
+- **Lab reset waits for pending alerts to clear too**, and requests whose
+  caller gave up are recorded as 499 rather than 4xx, so one case cannot leak
+  into the next.
+- **Layout differences:** settings live in `agent/settings.py`, the CLIs are
+  `python -m injector` and `python -m agent`, and the lab helpers are in
+  `injector/lab.py`. Snapshots are in `eval/snapshots/` and results in
+  `eval/results/`.
+- **Not done yet:** the timed manual-runbook comparison (section 7). False
+  alarms are now the agent's weakest case, and the next thing to improve.
 
 ---
 
@@ -354,14 +422,14 @@ through tiers, cooldowns and approval.
 
 ## 8. Phases (about 6 working days)
 
-| Phase | Day | Builds | Done when |
-|---|---|---|---|
-| 1. Demo system + injector | 1 | 4 services, common lib, Compose with Postgres, Redis, Prometheus, Grafana, loadgen, alert rules, injector for S01 to S12 | `docker compose up` is healthy; each scenario fires its expected alert and `reset` clears it (live test per scenario) |
-| 2. Tool layer | 2 | 9 tools, Pydantic models, summarizers with token caps | Each tool has a unit test (fake Docker/Prometheus responses) and a live test; every summary is under its token cap |
-| 3. Read-only diagnosis | 3 | LLM provider, prompts + few-shot, Gather and Hypothesize stages, audit log | Correct, evidence-backed top-1 root cause on 5+ scenarios with the real model |
-| 4. Remediation + safety | 4 | Policy engine, approval CLI, execute, verify, escalate, incident report | End-to-end on S01, S02, S04 (approval path); every guardrail has a passing test, including the prompt-injection test |
-| 5. Evaluation | 5 | Baseline, eval runner, results table | Full results table for both agents on all 12 scenarios |
-| 6. Polish | 6 | README, diagrams, demo trace/GIF, Dockerfile, GitHub Actions CI (ruff + unit tests), "what I would do differently" | CI green, README complete with real numbers |
+| Phase | Day | Builds | Done when | Status |
+|---|---|---|---|---|
+| 1. Demo system + injector | 1 | 4 services, common lib, Compose with Postgres, Redis, Prometheus, Grafana, loadgen, alert rules, injector for S01 to S12 | `docker compose up` is healthy; each scenario fires its expected alert and `reset` clears it (live test per scenario) | ✅ |
+| 2. Tool layer | 2 | 9 tools, Pydantic models, summarizers with token caps | Each tool has a unit test (fake Docker/Prometheus responses) and a live test; every summary is under its token cap | ✅ |
+| 3. Read-only diagnosis | 3 | LLM provider, prompts + few-shot, Gather and Hypothesize stages, audit log | Correct, evidence-backed top-1 root cause on 5+ scenarios with the real model | ✅ |
+| 4. Remediation + safety | 4 | Policy engine, approval CLI, execute, verify, escalate, incident report | End-to-end on S01, S02, S04 (approval path); every guardrail has a passing test, including the prompt-injection test | 🔄 |
+| 5. Evaluation | 5 | Baseline, eval runner, results table | Full results table for both agents on all 12 scenarios | ✅ (42 cases) |
+| 6. Polish | 6 | README, diagrams, demo trace/GIF, Dockerfile, GitHub Actions CI (ruff + unit tests), "what I would do differently" | CI green, README complete with real numbers | ⬜ |
 
 Each phase ends with real test output recorded before moving on.
 
