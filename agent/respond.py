@@ -92,35 +92,52 @@ class Responder:
             audit.write("action_skipped", reason="model judged no action needed")
             return finish("no_action", "no action needed (judged a false alarm or self-healing)")
 
-        name, args = action_call(act, d.rationale)
+        top = d.hypotheses[0]
+        evidence = [f"[{e.observation}] {e.fact}" for e in top.evidence]
+        self.carry_out(res, incident.id, act, d.summary, d.rationale, evidence, audit)
+        if res.status == "recovered":
+            res.seconds_to_recovery = round(time.monotonic() - t0, 1)
+        return finish(res.status, res.reason)
+
+    def carry_out(
+        self,
+        res: ResponseResult,
+        incident_id: str,
+        act: ProposedAction,
+        summary: str,
+        rationale: str,
+        evidence: list[str],
+        audit,
+    ) -> None:
+        """Policy check, approval, execution and verification for one proposed action.
+        Sets res.status and res.reason. Also used for the baseline, so both systems
+        go through exactly the same guardrails in the evaluation."""
+
+        def stop(status: str, reason: str | None = None) -> None:
+            res.status, res.reason = status, reason
+
+        name, args = action_call(act, rationale)
         res.action = {"tool": name, **{k: v for k, v in args.items() if k != "reason"}}
         try:
             tool, parsed = parse_call(name, args)
         except ValidationError as exc:
-            return finish("escalated", f"proposed action is invalid: {exc.errors()[0]['msg']}")
+            return stop("escalated", f"proposed action is invalid: {exc.errors()[0]['msg']}")
 
         decision = self.policy.check(tool, parsed)
         res.decision = decision
         audit.write("policy_decision", action=res.action, **decision.__dict__)
         if not decision.allowed:
-            return finish("escalated", f"policy refused {name}: {decision.reason}")
+            return stop("escalated", f"policy refused {name}: {decision.reason}")
 
         if decision.needs_approval:
-            top = d.hypotheses[0]
             req = ApprovalRequest(
-                incident.id,
-                name,
-                {k: v for k, v in args.items()},
-                decision.risk,
-                d.summary,
-                d.rationale,
-                [f"[{e.observation}] {e.fact}" for e in top.evidence],
+                incident_id, name, dict(args), decision.risk, summary, rationale, evidence
             )
             approval = self.approver.approve(req)
             res.approval = approval
             audit.write("approval", **approval.__dict__)
             if not approval.approved:
-                return finish("escalated", f"not approved ({approval.by}: {approval.note})")
+                return stop("escalated", f"not approved ({approval.by}: {approval.note})")
 
         try:
             with self.policy.executing(parsed.service):
@@ -131,16 +148,15 @@ class Responder:
                 audit.write("action_result", ok=out.ok, summary=out.summary, data=out.data)
         except PolicyDenied as exc:
             audit.write("policy_decision", allowed=False, rule="execute_time", reason=str(exc))
-            return finish("escalated", f"stopped before executing: {exc}")
+            return stop("escalated", f"stopped before executing: {exc}")
 
         v = self.verifier.verify(parsed.service)
         res.verify = v
         audit.write("verify", recovered=v.recovered, seconds=round(v.seconds, 1), last=v.last)
         if not v.recovered:
             # No second automatic action: a human looks at it now.
-            return finish("not_recovered", v.line() + "; escalating instead of retrying")
-        res.seconds_to_recovery = round(time.monotonic() - t0, 1)
-        return finish("recovered")
+            return stop("not_recovered", v.line() + "; escalating instead of retrying")
+        return stop("recovered")
 
     def _report(self, res: ResponseResult) -> str | None:
         inv = res.investigation
