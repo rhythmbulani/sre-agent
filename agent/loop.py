@@ -72,7 +72,7 @@ class Investigator:
         self.s = settings or ctx.settings
 
     # ---- public --------------------------------------------------------
-    def investigate(self, incident: Incident) -> InvestigationResult:
+    def investigate(self, incident: Incident, write_report: bool = True) -> InvestigationResult:
         self._reset(incident)
         # Only look at the incident's own time window (plus a few minutes of baseline).
         self.ctx.not_before = incident.started_at - 180
@@ -104,7 +104,8 @@ class Investigator:
             redacted_lines=self.redacted,
             timeline=self.timeline,
         )
-        result.report_path = self._write_report(result)
+        if write_report:
+            result.report_path = self.write_report(result)
         audit.write(
             "incident_end",
             status=status,
@@ -258,7 +259,13 @@ class Investigator:
         self._note(f"[{obs.id}] {name}({clean_args}){' (triage)' if auto else ''}")
         return obs
 
-    def _write_report(self, r: InvestigationResult) -> str | None:
+    def write_report(
+        self,
+        r: InvestigationResult,
+        actions_taken: list[str] | None = None,
+        outcome: str | None = None,
+        extra_follow_ups: list[str] | None = None,
+    ) -> str | None:
         d = r.diagnosis
         if d:
             top = d.hypotheses[0]
@@ -284,8 +291,9 @@ class Investigator:
                 root_cause=f"{top.service} / {top.cause.value} (confidence {top.confidence:.0%})."
                 + (f" Other hypotheses: {'; '.join(others)}." if others else ""),
                 evidence=evidence[:12],
-                actions_taken=[f"Proposed: {action}. Not executed (read-only mode)."],
-                outcome=d.rationale,
+                actions_taken=actions_taken
+                or [f"Proposed: {action}. Not executed (read-only mode)."],
+                outcome=(outcome or d.rationale)[:500],
             )
         else:
             args = dict(
@@ -293,14 +301,14 @@ class Investigator:
                 summary="The agent could not finish.",
                 root_cause="unknown",
                 evidence=[],
-                actions_taken=["none"],
-                outcome=r.escalation_reason or "escalated",
+                actions_taken=actions_taken or ["none"],
+                outcome=(outcome or r.escalation_reason or "escalated")[:500],
             )
         args["incident_id"] = r.incident.id
         args["follow_ups"] = [
             f"Investigation: {r.steps} model calls, {r.tokens} tokens, "
             f"{r.seconds:.0f}s, {len(r.observations)} observations."
-        ]
+        ] + (extra_follow_ups or [])
         tool, parsed = parse_call("write_incident_report", args)
         out = tool(parsed, self.ctx)
         return out.data.get("path")
