@@ -22,7 +22,12 @@ from agent.tools.base import (
 )
 
 MetricName = Literal[tuple(METRICS)]
-NO_DEPENDENCIES = {"payments"}  # leaf service in the demo: it calls nothing  # type: ignore[valid-type]
+# Metrics that only some services export. Asking for them on another service used to
+# return "no data (service down...)", which the model read as "that service is down".
+EXPORTED_BY = {
+    "dependency_up": ("gateway", "orders", "inventory"),  # payments calls nothing
+    "db_connections": ("orders", "inventory"),  # only these use Postgres
+}  # type: ignore[valid-type]
 
 
 def _ago(epoch: float, now: float | None = None) -> str:
@@ -51,12 +56,13 @@ class QueryMetrics(Tool):
         minutes: int = Field(10, ge=1, le=60)
 
     def run(self, args: Input, ctx: ToolContext) -> ToolOutput:
-        if args.metric == "dependency_up" and args.service in NO_DEPENDENCIES:
-            # "no data" here once read as "payments is down" to the model (live S04 run).
+        exporters = EXPORTED_BY.get(args.metric)
+        if args.service and exporters and args.service not in exporters:
             return ToolOutput(
                 ok=True,
-                summary=f"{args.service} calls no other service, so it has no dependency_up "
-                "series. This says nothing about whether it is up: use get_service_status.",
+                summary=f"{args.service} does not export {args.metric} (only "
+                f"{', '.join(exporters)} do). This says nothing about whether "
+                f"{args.service} is up: use get_service_status.",
             )
         query = build_query(args.metric, args.service)
         minutes = ctx.clamp_minutes(args.minutes, minimum=3)

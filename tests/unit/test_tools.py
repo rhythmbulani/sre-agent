@@ -283,7 +283,8 @@ def test_dependency_up_for_a_leaf_service_is_not_reported_as_down(tmp_path):
     from tests.unit.fakes import make_ctx
 
     ctx = make_ctx(tmp_path)
-    tool, args = parse_call("query_metrics", {"metric": "dependency_up", "service": "payments"})
-    out = tool(args, ctx).summary
-    assert "calls no other service" in out and "no data" not in out
+    for metric, service in [("dependency_up", "payments"), ("db_connections", "gateway")]:
+        tool, args = parse_call("query_metrics", {"metric": metric, "service": service})
+        out = tool(args, ctx).summary
+        assert f"{service} does not export {metric}" in out and "no data" not in out
     assert ctx.prom.queries == []
