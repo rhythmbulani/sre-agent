@@ -2,8 +2,10 @@
 name: sre-demo
 
 x-app: &app
-  build: ./demo
+  # One image for all four services. Only payments has `build:` so Compose builds it
+  # once; building it from several services in parallel races on Windows.
   image: sre-demo/app:latest
+  pull_policy: never
   restart: "no"          # a crashed or OOM-killed service stays down until someone acts
   mem_limit: 256m        # so the memory-leak scenario ends in a real OOM kill
   cpus: 1.0
@@ -38,6 +40,7 @@ services:
 
   payments:
     <<: *app
+    build: ./demo
     environment: { <<: *app-env, SERVICE: payments }
     ports: ["8002:8000"]
 
@@ -51,6 +54,7 @@ services:
 
   loadgen:
     image: sre-demo/app:latest
+    pull_policy: never
     depends_on:
       gateway: { condition: service_healthy }
     environment:
