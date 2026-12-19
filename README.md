@@ -1,11 +1,44 @@
 # AI SRE Agent
 
-An agent that monitors a small microservice system, diagnoses incidents and
-safely remediates them, running on a local open-source LLM. See [PLAN.md](PLAN.md)
-for the full design.
+An agent that watches a small microservice system, works out why an incident
+is happening, and fixes it safely. It runs on a local open-source LLM (Llama
+3.1 8B via Ollama), so no data leaves the machine. See [PLAN.md](PLAN.md) for
+the full design and the decisions behind it.
 
-> Status: phases 1 to 4 done (demo system, failure injector, tools, diagnosis,
-> safe remediation) plus the evaluation on 42 cases. Phase 6 (polish, CI) is next.
+![CI](https://github.com/rhythmbulani/sre-agent/actions/workflows/ci.yml/badge.svg?branch=develop)
+
+## How it works
+
+```mermaid
+flowchart LR
+    alert[Prometheus alert] --> triage[Triage<br/>4 fixed read tools]
+    triage --> gather[Gather<br/>model picks up to 5 read tools]
+    gather --> diagnose[Diagnose<br/>ranked root causes with cited evidence<br/>+ one proposed fix]
+    diagnose --> policy{Policy engine<br/>deterministic}
+    policy -- low risk --> exec[Execute]
+    policy -- medium/high risk --> human[Human types yes] --> exec
+    policy -- denied --> esc[Escalate]
+    exec --> verify{Verified<br/>recovered?}
+    verify -- yes --> report[Incident report]
+    verify -- no --> esc --> report
+```
+
+- **The model never touches the system.** It returns JSON constrained to a
+  schema, Pydantic validates it, and every tool argument is an enum. The policy
+  engine, which uses no LLM, decides whether the proposed fix may run.
+- **The model never sees raw data.** Logs and metrics are summarized and capped
+  at 300 tokens per tool. Instruction-like text is redacted.
+- **It checks its work.** After acting, it waits for alerts to clear and an
+  end-to-end checkout to pass. If they don't, it hands over to a human instead
+  of guessing again.
+
+The demo system is four FastAPI services (gateway, orders, payments,
+inventory) with Postgres, Redis, Prometheus and Grafana in Docker Compose. A
+failure injector reproduces 12 incident types, plus 30 variants and compound
+cases, each with one command.
+
+See a real run in [docs/demo-trace.md](docs/demo-trace.md): a bad deploy is
+diagnosed, the rollback is approved, run, and verified.
 
 ## Results
 
@@ -147,6 +180,63 @@ Each case is recorded once on the live stack and replayed to the real tools,
 so the slow part (the model) can run anywhere with a GPU.
 `notebooks/eval_replay.ipynb` runs a share of the cases on a free Kaggle or
 Colab T4.
+
+## Running the agent in Docker
+
+```bash
+docker build -t sre-agent .
+docker run --rm -it --network sre-demo_default \
+  -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/runs:/app/runs" \
+  -e SRE_AGENT_OLLAMA_URL=http://host.docker.internal:11434 \
+  --add-host host.docker.internal:host-gateway \
+  sre-agent respond
+```
+
+Ollama stays on the host so it can use the GPU. All settings are `SRE_AGENT_*`
+environment variables (see `agent/settings.py`), for example
+`SRE_AGENT_MODEL=llama3.2:3b`.
+
+## Limitations
+
+- **False alarms.** The agent proposed a fix for all 6 false alarms in the
+  evaluation, and so did the baseline. In practice a human approves or rejects
+  the medium- and high-risk ones, but restarts would run.
+- **Misleading log text.** In live S04 runs the model trusted a log message
+  ("upstream card network timeout") over a deploy that happened 50 s earlier,
+  and restarted the wrong thing. Verification caught it every time, but the
+  incident still went to a human.
+- **Speed.** About 33 s to a diagnosis on a T4 GPU, and 5 to 8 minutes on CPU.
+  A rule takes no time at all.
+- **One run per case.** The 42-case numbers are single runs at temperature 0,
+  replayed from recordings. Tool-summary fixes made after the evaluation are
+  not in those numbers.
+- **A demo system, not production.** Four small services in one Compose
+  project. The safety design (allowlist, scope, tiers, verify) is the part
+  that carries over.
+
+## What I'd do differently
+
+- **Diagnose earlier, with a time budget.** Most incidents were clear after the
+  4 automatic triage calls; the model's extra calls mostly cost time.
+- **Give the model fewer, better tools.** Two bad summaries ("no data" read as
+  "service down") caused wrong fixes. Typed results that say *why* data is
+  missing helped more than any prompt change.
+- **Treat "no action" as a first-class answer** with its own evidence check
+  (did the alert clear by itself?), rather than one option among the fixes.
+- **Record incidents from the start.** Record-and-replay turned a 2-hour
+  Docker evaluation into a GPU job that splits across machines. I would build
+  it before the live runner, not after.
+
+## Project layout
+
+```
+demo/        the 4 services, shared common/ lib, Prometheus rules, Grafana dashboard
+injector/    failure scenarios (S01-S12), variants and compound cases, lab helpers
+agent/       tools, summarizers, LLM provider, loop, policy, approval, verify, respond
+baseline/    the rule-based comparison
+eval/        replay and live runners, snapshots, results, reports
+tests/       unit (CI) and live (needs the stack)
+```
 
 ## Tests
 
