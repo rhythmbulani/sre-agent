@@ -237,3 +237,24 @@ def test_incident_start_comes_from_the_earliest_alert(ctx):
     )
     assert inc.started_at == t
     assert Incident("j", [Alert("A", "x", None, "warning", "")]).started_at > 0
+
+
+def test_firing_alerts_keep_when_the_condition_started():
+    from agent.detect import Incident, firing_alerts
+
+    class Prom:
+        def alerts(self):
+            return [
+                {
+                    "state": "firing",
+                    "labels": {"alertname": "HighErrorRate", "service": "orders"},
+                    "annotations": {"summary": "errors"},
+                    "activeAt": "2026-01-01T00:00:00.123456789Z",
+                },
+                {"state": "pending", "labels": {"alertname": "HighCPU"}},
+            ]
+
+    alerts = firing_alerts(Prom())
+    assert [a.name for a in alerts] == ["HighErrorRate"]
+    assert alerts[0].active_at == 1767225600.123456
+    assert Incident("i", alerts, detected_at=1767225700.0).started_at == alerts[0].active_at

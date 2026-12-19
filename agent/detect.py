@@ -50,6 +50,7 @@ def firing_alerts(prom: PrometheusClient) -> list[Alert]:
                 dependency=labels.get("dependency"),
                 severity=labels.get("severity", "warning"),
                 summary=sanitize(notes.get("summary", ""), 120),
+                active_at=_parse_time(a.get("activeAt")),
             )
         )
     return sorted(out, key=lambda a: (a.severity != "critical", a.name, a.service))
