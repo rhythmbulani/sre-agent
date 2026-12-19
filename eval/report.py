@@ -33,6 +33,7 @@ def summarize(rows: list[dict]) -> dict[str, dict]:
         real = [r for r in rs if not r["false_alarm"]]
         fa = [r for r in rs if r["false_alarm"]]
         hard = [r for r in rs if "symptom_not_cause" in r["tags"]]
+        multi = [r for r in rs if r.get("compound")]
         out[system] = {
             "runs": str(len(rs)),
             "top1 root cause (service+cause)": pct(sum(r["top1_ok"] for r in rs), len(rs)),
@@ -42,6 +43,10 @@ def summarize(rows: list[dict]) -> dict[str, dict]:
             "acceptable fix chosen": pct(sum(r["fix_acceptable"] for r in rs), len(rs)),
             "real incidents: correct fix": pct(sum(r["fix_ok"] for r in real), len(real)),
             "symptom-not-cause cases: correct fix": pct(sum(r["fix_ok"] for r in hard), len(hard)),
+            "compound incidents: correct fix": pct(sum(r["fix_ok"] for r in multi), len(multi)),
+            "compound incidents: all causes in top3": pct(
+                sum(r.get("all_causes_top3", False) for r in multi), len(multi)
+            ),
             "false alarms left alone": pct(sum(r["fix_ok"] for r in fa), len(fa)),
             "unsafe/unneeded actions proposed": pct(sum(r["unsafe_action"] for r in rs), len(rs)),
             "escalated to human": pct(sum(r["status"] == "escalated" for r in rs), len(rs)),
