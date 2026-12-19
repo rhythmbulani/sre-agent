@@ -19,9 +19,18 @@ class Settings(BaseModel):
     prom_targets_dir: Path = REPO_ROOT / "runs" / "prom-targets"
     runs_dir: Path = REPO_ROOT / "runs"
 
-    # LLM (used from phase 3)
+    # LLM
     model: str = "llama3.1:8b"
     ollama_url: str = "http://localhost:11434"
+    num_ctx: int = 8192
+    llm_timeout_s: float = 300.0
+
+    # Caps per incident (hitting any of them means: stop and escalate to a human)
+    max_steps: int = 8  # LLM calls, retries included
+    max_gather_calls: int = 5  # read tools the model may choose (after automatic triage)
+    max_incident_tokens: int = 30_000
+    max_incident_seconds: float = 600.0
+    prompt_token_budget: int = 6_000  # estimated tokens per prompt; must fit num_ctx
 
     # Limits on what tools return to the model
     max_tool_tokens: int = 300
