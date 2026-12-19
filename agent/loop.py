@@ -1,0 +1,290 @@
+"""The investigation loop (phase 3: read-only).
+
+    detect -> triage (fixed read tools, no LLM) -> gather (model picks read tools)
+           -> diagnose (ranked hypotheses + proposed fix) -> report
+
+Every model call goes through `_ask`, which validates the reply, retries once
+with the validation errors, and escalates to a human if it is still invalid.
+Step, token and time caps are checked before every model call.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from agent.audit import AuditLog
+from agent.detect import Incident
+from agent.llm.base import LLMOutputError, LLMProvider, LLMUnavailable
+from agent.prompts import Observation, diagnose_messages, gather_messages, retry_messages
+from agent.schemas import Diagnosis, GatherStep
+from agent.settings import Settings
+from agent.tools import ToolContext, UnknownTool, parse_call
+
+T = TypeVar("T", bound=BaseModel)
+
+# Always run first, without asking the model: cheap, and useful in every incident.
+TRIAGE = [
+    ("get_service_status", {}),
+    ("get_recent_changes", {"minutes": 30}),
+    ("query_metrics", {"metric": "error_rate", "minutes": 10}),
+    ("query_metrics", {"metric": "p95_latency", "minutes": 10}),
+]
+
+
+class Escalation(Exception):
+    """Stop and hand over to a human, with a reason."""
+
+
+@dataclass
+class InvestigationResult:
+    incident: Incident
+    status: str  # "diagnosed" | "escalated"
+    diagnosis: Diagnosis | None
+    observations: list[Observation]
+    steps: int
+    prompt_tokens: int
+    completion_tokens: int
+    seconds: float
+    escalation_reason: str | None = None
+    report_path: str | None = None
+    invalid_outputs: int = 0
+    redacted_lines: int = 0
+    timeline: list[str] = field(default_factory=list)
+
+    @property
+    def tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+class Investigator:
+    def __init__(self, llm: LLMProvider, ctx: ToolContext, settings: Settings | None = None):
+        self.llm = llm
+        self.ctx = ctx
+        self.s = settings or ctx.settings
+
+    # ---- public --------------------------------------------------------
+    def investigate(self, incident: Incident) -> InvestigationResult:
+        self._reset(incident)
+        audit = self.audit
+        audit.write(
+            "incident_start", alerts=[a.__dict__ for a in incident.alerts], model=self.llm.name
+        )
+        status, diagnosis, reason = "diagnosed", None, None
+        try:
+            for name, args in TRIAGE:
+                self._run_tool(name, args, auto=True)
+            self._gather()
+            diagnosis = self._diagnose()
+            audit.write("decision", diagnosis=diagnosis.model_dump())
+        except Escalation as exc:
+            status, reason = "escalated", str(exc)
+            audit.write("escalation", reason=reason)
+        result = InvestigationResult(
+            incident=incident,
+            status=status,
+            diagnosis=diagnosis,
+            observations=self.observations,
+            steps=self.steps,
+            prompt_tokens=self.prompt_tokens,
+            completion_tokens=self.completion_tokens,
+            seconds=round(time.monotonic() - self.t0, 2),
+            escalation_reason=reason,
+            invalid_outputs=self.invalid_outputs,
+            redacted_lines=self.redacted,
+            timeline=self.timeline,
+        )
+        result.report_path = self._write_report(result)
+        audit.write(
+            "incident_end",
+            status=status,
+            steps=result.steps,
+            tokens=result.tokens,
+            seconds=result.seconds,
+            report=result.report_path,
+        )
+        return result
+
+    # ---- stages --------------------------------------------------------
+    def _gather(self) -> None:
+        calls = 0
+        seen = {(o.tool, json.dumps(o.args, sort_keys=True)) for o in self.observations}
+        while calls < self.s.max_gather_calls:
+            # Keep two steps for the diagnosis (and its possible retry).
+            if self.steps + 2 >= self.s.max_steps:
+                self._note("gather stopped: step budget reserved for diagnosis")
+                return
+            left = self.s.max_gather_calls - calls
+
+            def build(left=left):
+                return gather_messages(
+                    self.incident, self.observations, left, self.s.prompt_token_budget
+                )
+
+            step = self._ask("gather", build, GatherStep, self._check_gather)
+            self.audit.write("thought", stage="gather", text=step.thought)
+            if step.decision == "done":
+                self._note(f"model finished gathering after {calls} call(s)")
+                return
+            key = (step.tool, json.dumps(step.args, sort_keys=True))
+            calls += 1
+            if key in seen:
+                self._note(f"model repeated {step.tool}; not run again")
+                continue
+            seen.add(key)
+            self._run_tool(step.tool, step.args, auto=False)
+        self._note(f"gather stopped: {self.s.max_gather_calls} tool calls used")
+
+    def _diagnose(self) -> Diagnosis:
+        def build():
+            return diagnose_messages(self.incident, self.observations, self.s.prompt_token_budget)
+
+        return self._ask("diagnose", build, Diagnosis, self._check_diagnosis)
+
+    # ---- semantic checks beyond the schema ----------------------------
+    def _check_gather(self, step: GatherStep) -> str | None:
+        if step.decision != "call_tool":
+            return None
+        try:
+            parse_call(step.tool, step.args)
+        except (UnknownTool, ValidationError) as exc:
+            detail = exc.errors()[0]["msg"] if isinstance(exc, ValidationError) else str(exc)
+            return f"invalid args for {step.tool}: {detail}"
+        return None
+
+    def _check_diagnosis(self, d: Diagnosis) -> str | None:
+        n = len(self.observations)
+        for h in d.hypotheses:
+            for e in h.evidence:
+                if e.observation > n:
+                    return (
+                        f"hypothesis {h.rank} cites observation [{e.observation}] but only "
+                        f"[1]..[{n}] exist"
+                    )
+        return None
+
+    # ---- the guarded model call ---------------------------------------
+    def _ask(self, stage: str, build, schema: type[T], check) -> T:
+        messages = build()
+        for attempt in (1, 2):
+            self._check_caps()
+            self.steps += 1
+            try:
+                result = self.llm.complete(messages, schema)
+            except LLMUnavailable as exc:
+                raise Escalation(f"model unavailable: {exc}") from exc
+            except LLMOutputError as exc:
+                self._count(exc.prompt_tokens, exc.completion_tokens)
+                error, raw = str(exc), exc.raw
+            else:
+                self._count(result.prompt_tokens, result.completion_tokens)
+                error, raw = check(result.parsed), result.raw
+                self.audit.write(
+                    "llm_call",
+                    stage=stage,
+                    attempt=attempt,
+                    messages=[m.__dict__ for m in messages],
+                    raw=raw,
+                    prompt_tokens=result.prompt_tokens,
+                    completion_tokens=result.completion_tokens,
+                    seconds=round(result.seconds, 2),
+                )
+                if error is None:
+                    return result.parsed
+            self.invalid_outputs += 1
+            self.audit.write("llm_invalid", stage=stage, attempt=attempt, error=error, raw=raw)
+            self._note(f"{stage}: invalid model output (attempt {attempt}): {error}")
+            messages = retry_messages(messages, raw, error)
+        raise Escalation(f"model gave invalid {stage} output twice")
+
+    def _check_caps(self) -> None:
+        if self.steps >= self.s.max_steps:
+            raise Escalation(f"step cap reached ({self.s.max_steps} model calls)")
+        if self.prompt_tokens + self.completion_tokens >= self.s.max_incident_tokens:
+            raise Escalation(f"token cap reached ({self.s.max_incident_tokens})")
+        if time.monotonic() - self.t0 >= self.s.max_incident_seconds:
+            raise Escalation(f"time cap reached ({self.s.max_incident_seconds:.0f}s)")
+
+    # ---- helpers -------------------------------------------------------
+    def _reset(self, incident: Incident) -> None:
+        self.incident = incident
+        self.audit = AuditLog(
+            self.s.runs_dir / "incidents" / incident.id / "audit.jsonl", incident.id
+        )
+        self.observations: list[Observation] = []
+        self.steps = self.prompt_tokens = self.completion_tokens = 0
+        self.invalid_outputs = self.redacted = 0
+        self.timeline: list[str] = []
+        self.t0 = time.monotonic()
+
+    def _count(self, p: int, c: int) -> None:
+        self.prompt_tokens += p
+        self.completion_tokens += c
+
+    def _note(self, text: str) -> None:
+        self.timeline.append(f"{time.monotonic() - self.t0:6.1f}s {text}")
+
+    def _run_tool(self, name: str, args: dict, auto: bool) -> Observation:
+        tool, parsed = parse_call(name, args)
+        if tool.risk.value != "read":  # phase 3 is read-only; belt and braces
+            raise Escalation(f"refused non-read tool {name} during investigation")
+        clean_args = parsed.model_dump(exclude_defaults=True)
+        self.audit.write("tool_call", tool=name, args=clean_args, auto=auto)
+        out = tool(parsed, self.ctx)
+        self.audit.write("tool_result", tool=name, ok=out.ok, summary=out.summary, data=out.data)
+        self.redacted += int(out.data.get("redacted_lines", 0) or 0)
+        obs = Observation(len(self.observations) + 1, name, clean_args, out.summary, auto)
+        self.observations.append(obs)
+        self._note(f"[{obs.id}] {name}({clean_args}){' (triage)' if auto else ''}")
+        return obs
+
+    def _write_report(self, r: InvestigationResult) -> str | None:
+        d = r.diagnosis
+        if d:
+            top = d.hypotheses[0]
+            evidence = [
+                f"[{e.observation}] {e.fact}"
+                for h in d.hypotheses
+                for e in h.evidence
+                if h.rank == 1
+            ]
+            others = [
+                f"#{h.rank} {h.service}/{h.cause.value} ({h.confidence:.0%})"
+                for h in d.hypotheses[1:]
+            ]
+            act = d.proposed_action
+            action = (
+                f"{act.tool}"
+                + (f" {act.service}" if act.service else "")
+                + (f" replicas={act.replicas}" if act.replicas else "")
+            )
+            args = dict(
+                title=f"{top.service}: {top.cause.value}"[:120],
+                summary=d.summary,
+                root_cause=f"{top.service} / {top.cause.value} (confidence {top.confidence:.0%})."
+                + (f" Other hypotheses: {'; '.join(others)}." if others else ""),
+                evidence=evidence[:12],
+                actions_taken=[f"Proposed: {action}. Not executed (read-only mode)."],
+                outcome=d.rationale,
+            )
+        else:
+            args = dict(
+                title="Escalated to a human",
+                summary="The agent could not finish.",
+                root_cause="unknown",
+                evidence=[],
+                actions_taken=["none"],
+                outcome=r.escalation_reason or "escalated",
+            )
+        args["incident_id"] = r.incident.id
+        args["follow_ups"] = [
+            f"Investigation: {r.steps} model calls, {r.tokens} tokens, "
+            f"{r.seconds:.0f}s, {len(r.observations)} observations."
+        ]
+        tool, parsed = parse_call("write_incident_report", args)
+        out = tool(parsed, self.ctx)
+        return out.data.get("path")
