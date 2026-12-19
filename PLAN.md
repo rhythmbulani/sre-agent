@@ -94,7 +94,20 @@ each; full table in `eval/results/README.md`):
   never reached the model and appears nowhere in the audit log. Two
   misleading tool summaries came out of these runs and are fixed: a
   metric a service doesn't export used to read as "no data (service down)".
-- **Not done yet:** the timed manual-runbook comparison (section 7). False
+- **Not done yet:** the timed manual-runbook comparison (section 7).
+- **Future work: false alarms** (0/6 for both the agent and the baseline). Planned
+  counter-measures, none built yet:
+  1. Make "false alarm / no action" an explicit diagnosis with its own evidence
+     requirement, not just one of the fix options.
+  2. A deterministic user-impact pre-check before calling the model: is the alert
+     still firing, does the smoke check pass, are error rate and latency inside
+     the SLO now?
+  3. An execution-time gate: refuse any write action unless a measured symptom is
+     still bad right before acting (the alert may have cleared during the
+     investigation).
+  4. A few-shot false-alarm example in the diagnosis prompt.
+  5. Re-score all 42 cases afterwards, false alarms and real incidents both, to
+     catch regressions (an agent that never acts would "solve" false alarms). False
   alarms are now the agent's weakest case, and the next thing to improve.
 
 ---
