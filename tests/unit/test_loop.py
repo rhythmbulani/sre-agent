@@ -31,6 +31,7 @@ def call(tool, **args):
 
 def diagnosis(service="payments", cause="dependency_down", obs=1, tool="restart_service"):
     return {
+        "key_facts": ["[1] payments exited", "[1] others running"],
         "summary": "payments is down",
         "hypotheses": [
             {
@@ -215,3 +216,18 @@ def test_report_is_written_with_evidence(ctx):
     text = open(r.report_path).read()
     assert "payments: dependency_down" in text and "[1] payments exited" in text
     assert "Not executed (read-only mode)" in text
+
+
+def test_incident_start_comes_from_the_earliest_alert(ctx):
+    from agent.detect import _parse_time
+
+    t = _parse_time("2026-12-19T10:00:05.123456789Z")
+    inc = Incident(
+        "i",
+        [
+            Alert("A", "x", None, "warning", "", active_at=t + 60),
+            Alert("B", "y", None, "warning", "", active_at=t),
+        ],
+    )
+    assert inc.started_at == t
+    assert Incident("j", [Alert("A", "x", None, "warning", "")]).started_at > 0

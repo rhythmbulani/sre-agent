@@ -9,6 +9,8 @@ A tool = a Pydantic input model + a risk tier + a run() that returns a ToolOutpu
 
 from __future__ import annotations
 
+import math
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import StrEnum
@@ -52,6 +54,15 @@ class ToolContext:
     docker: DockerGateway
     config: ConfigStore
     http: httpx.Client
+    # Set during an investigation: logs and metrics older than this belong to an
+    # earlier, unrelated period and are left out (they confused the model).
+    not_before: float | None = None
+
+    def clamp_minutes(self, minutes: int, minimum: int = 1) -> int:
+        if self.not_before is None:
+            return minutes
+        available = math.ceil((time.time() - self.not_before) / 60)
+        return max(minimum, min(minutes, available))
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ToolContext:

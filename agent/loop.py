@@ -70,6 +70,8 @@ class Investigator:
     # ---- public --------------------------------------------------------
     def investigate(self, incident: Incident) -> InvestigationResult:
         self._reset(incident)
+        # Only look at the incident's own time window (plus a few minutes of baseline).
+        self.ctx.not_before = incident.started_at - 180
         audit = self.audit
         audit.write(
             "incident_start", alerts=[a.__dict__ for a in incident.alerts], model=self.llm.name

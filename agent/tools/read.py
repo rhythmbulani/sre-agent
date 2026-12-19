@@ -50,8 +50,9 @@ class QueryMetrics(Tool):
 
     def run(self, args: Input, ctx: ToolContext) -> ToolOutput:
         query = build_query(args.metric, args.service)
-        series = ctx.prom.query_range(query, args.minutes)
-        lines = summarize_series(args.metric, series, args.minutes)
+        minutes = ctx.clamp_minutes(args.minutes, minimum=3)
+        series = ctx.prom.query_range(query, minutes)
+        lines = summarize_series(args.metric, series, minutes)
         return ToolOutput(
             ok=True, summary="\n".join(lines), data={"query": query, "series": len(series)}
         )
@@ -72,8 +73,9 @@ class SearchLogs(Tool):
         contains: str | None = Field(None, max_length=50, description="optional substring")
 
     def run(self, args: Input, ctx: ToolContext) -> ToolOutput:
-        lines = ctx.docker.logs(args.service, since_s=args.minutes * 60)
-        summary = summarize_logs(args.service, lines, args.minutes, args.min_level, args.contains)
+        minutes = ctx.clamp_minutes(args.minutes)
+        lines = ctx.docker.logs(args.service, since_s=minutes * 60)
+        summary = summarize_logs(args.service, lines, minutes, args.min_level, args.contains)
         return ToolOutput(
             ok=True,
             summary=summary.to_text(ctx.settings.max_tool_tokens),

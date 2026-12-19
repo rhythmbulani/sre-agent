@@ -8,6 +8,7 @@ incident with all observations so far, numbered so the model can cite them.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 
 from agent.detect import Incident
@@ -97,6 +98,8 @@ class Observation:
 
 def _incident_block(incident: Incident, observations: list[Observation], brief_upto: int) -> str:
     alerts = "\n".join(f"- {a.line()}" for a in incident.alerts) or "- (none)"
+    ago = max(0, time.time() - incident.started_at)
+    alerts += f"\nThe first alert condition started {ago:.0f}s ago."
     obs = "\n".join(o.render(brief=o.id <= brief_upto) for o in observations) or "(none yet)"
     return (
         f"INCIDENT {incident.id}\nFIRING ALERTS\n{alerts}\n\n"
@@ -114,9 +117,11 @@ Reply as JSON:
 
 DIAGNOSE_TASK = """\
 TASK: give your diagnosis.
-- Up to 3 hypotheses, most likely first (rank 1, 2, 3), each citing observations by number.
+- First list key_facts: the 2-6 facts that matter most (failing services, stopped containers,
+  recent config deploys and when, errors in logs), each with its observation number.
+- Then up to 3 hypotheses, most likely first (rank 1, 2, 3), each citing observations by number.
 - proposed_action: the fix for the rank-1 hypothesis (see FIXES), or tool "none".
-Reply as JSON with keys: summary, hypotheses, proposed_action, rationale."""
+Reply as JSON with keys: key_facts, summary, hypotheses, proposed_action, rationale."""
 
 
 def _fit(messages_fn, n_obs: int, budget: int) -> list[Message]:

@@ -88,6 +88,11 @@ class ProposedAction(Strict):
 
 
 class Diagnosis(Strict):
+    # Listed first on purpose: the model writes these before its hypotheses, which
+    # makes a small model reason from the evidence instead of jumping to a guess.
+    key_facts: list[str] = Field(
+        ..., min_length=2, max_length=6, description="the most important facts, each with its [n]"
+    )
     summary: str = Field(..., max_length=500, description="what is happening, in 1-3 sentences")
     hypotheses: list[Hypothesis] = Field(..., min_length=1, max_length=3)
     proposed_action: ProposedAction

@@ -17,6 +17,7 @@ class Alert:
     dependency: str | None
     severity: str
     summary: str
+    active_at: float | None = None  # when the alert condition first became true
 
     def line(self) -> str:
         dep = f" dependency={self.dependency}" if self.dependency else ""
@@ -28,6 +29,12 @@ class Incident:
     id: str
     alerts: list[Alert]
     detected_at: float = field(default_factory=time.time)
+
+    @property
+    def started_at(self) -> float:
+        """Earliest moment any of the alerts' conditions became true."""
+        times = [a.active_at for a in self.alerts if a.active_at]
+        return min(times) if times else self.detected_at
 
 
 def firing_alerts(prom: PrometheusClient) -> list[Alert]:
@@ -46,6 +53,15 @@ def firing_alerts(prom: PrometheusClient) -> list[Alert]:
             )
         )
     return sorted(out, key=lambda a: (a.severity != "critical", a.name, a.service))
+
+
+def _parse_time(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value[:26].rstrip("Z") + "+00:00").timestamp()
+    except ValueError:
+        return None
 
 
 def new_incident_id() -> str:

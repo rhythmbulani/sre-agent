@@ -258,3 +258,21 @@ def test_every_read_summary_respects_the_token_cap(tmp_path):
     ]:
         out = run(name, args, ctx)
         assert estimate_tokens(out.summary) <= cap, name
+
+
+def test_incident_window_clamps_log_and_metric_lookback(tmp_path):
+    import time as _t
+
+    class RecordingDocker(FakeDocker):
+        def logs(self, service, since_s):
+            self.calls.append(("logs", since_s))
+            return []
+
+    prom, docker = FakeProm(), RecordingDocker()
+    ctx = make_ctx(tmp_path, prom=prom, docker=docker)
+    ctx.not_before = _t.time() - 150  # incident window: last 2.5 minutes
+    run("search_logs", {"service": "orders", "minutes": 30}, ctx)
+    assert docker.calls == [("logs", 180)]  # 3 minutes, not 30
+    assert ctx.clamp_minutes(30, minimum=3) == 3
+    ctx.not_before = None
+    assert ctx.clamp_minutes(30) == 30
