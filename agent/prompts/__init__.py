@@ -107,7 +107,7 @@ def _incident_block(incident: Incident, observations: list[Observation], brief_u
 GATHER_TASK = """\
 TASK: decide the next step of the investigation.
 - To learn more, set decision "call_tool" and pick ONE read tool with its args.
-- Do not repeat a call you already made. You have {left} tool call(s) left.
+- Calls already made: {made}. Do not repeat any of them. You have {left} tool call(s) left.
 - When the observations are enough to name the root cause, set decision "done".
 Reply as JSON:
 {{"thought": "...", "decision": "call_tool" or "done", "tool": "...", "args": {{}}}}"""
@@ -133,6 +133,9 @@ def gather_messages(
     incident: Incident, observations: list[Observation], calls_left: int, budget: int
 ) -> list[Message]:
     system = SYSTEM_BASE + "\nREAD TOOLS\n" + _tool_lines()
+    made = "; ".join(
+        f"{o.tool}({', '.join(f'{k}={v}' for k, v in o.args.items())})" for o in observations
+    )
 
     def build(brief_upto: int, with_example: bool) -> list[Message]:
         msgs = [Message("system", system)]
@@ -146,7 +149,7 @@ def gather_messages(
                 "user",
                 _incident_block(incident, observations, brief_upto)
                 + "\n\n"
-                + GATHER_TASK.format(left=calls_left),
+                + GATHER_TASK.format(left=calls_left, made=made),
             )
         )
         return msgs
