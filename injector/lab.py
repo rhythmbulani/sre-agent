@@ -130,8 +130,12 @@ class Lab:
             self.clear_fault(service)
         if not wait:
             return True
-        return self.wait_for(
+        clean = self.wait_for(
             lambda: all(self.healthy(s) for s in SERVICES) and not self.firing_alerts(),
             timeout_s=timeout_s,
             interval_s=5.0,
         )
+        # Docker's event times are whole seconds: leave a gap, so that this cleanup does
+        # not show up in the next incident's recent changes.
+        time.sleep(2)
+        return clean
