@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SRE agent console</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>SRE agent console</h1>
+  <nav>
+    <label>Model <select id="model"></select></label>
+    <a id="link-grafana" target="_blank" rel="noopener">Grafana</a>
+    <a id="link-prometheus" target="_blank" rel="noopener">Prometheus</a>
+    <button id="kill" type="button" aria-pressed="false">Kill switch: off</button>
+  </nav>
+</header>
+<main>
+  <div id="problems" role="alert" hidden></div>
+
+  <section aria-labelledby="h-services">
+    <div class="head"><h2 id="h-services">Services</h2><p id="alerts"></p></div>
+    <div id="services"></div>
+    <p class="muted"><span id="backing"></span> Charts show the last 10 minutes; the dashed line is where an alert starts.</p>
+  </section>
+
+  <div class="columns">
+    <section class="panel" aria-labelledby="h-inject">
+      <h2 id="h-inject">Inject an issue</h2>
+      <form id="inject">
+        <div id="choices">
+        <div id="scenarios"></div>
+        <details><summary>More cases: variants and several faults at once</summary><div id="more"></div></details>
+        </div>
+        <button id="go" class="primary" type="submit">Inject and run the agent</button>
+      </form>
+      <div class="row">
+        <button id="respond" type="button">Respond to current alerts</button>
+        <button id="reset" type="button">Reset services</button>
+      </div>
+      <p id="form-error" class="error" role="alert"></p>
+      <h2>Past incidents</h2>
+      <ul id="history"></ul>
+    </section>
+
+    <section class="panel" aria-labelledby="h-run">
+      <div class="head"><h2 id="h-run">Agent</h2><button id="live" type="button" hidden>Back to the current run</button></div>
+      <ol id="steps"></ol>
+      <div id="approval" role="alertdialog" aria-labelledby="h-approval" hidden></div>
+      <div id="outcome" aria-live="polite" hidden></div>
+      <ol id="timeline"></ol>
+      <p id="working" class="muted" aria-live="polite"></p>
+      <details id="report" hidden><summary>Incident report</summary><article></article></details>
+    </section>
+  </div>
+</main>
+<div id="tip" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

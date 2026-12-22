@@ -19,6 +19,7 @@ design choices. Section 0 tracks progress and what changed along the way.
 | 4. Remediation + safety | ✅ Done. Policy, approval, verify and escalate; every guardrail unit-tested. Live runs below. |
 | 5. Evaluation | ✅ Done. 42-case diagnosis eval (replay) and 16-case live acting eval with time to recovery (`eval/results/`). |
 | 6. Polish | ✅ Done. README, demo trace (`docs/`), agent Dockerfile, GitHub Actions CI. A recorded GIF was not made; the demo is a text trace. |
+| Web console (added after the plan) | ✅ Done. `python -m ui`: service health, one-click injection, live agent steps, approvals in the browser. Same policy engine as the CLI. |
 
 **Results so far** (42 cases, Llama 3.1 8B vs the rule-based baseline, one run
 each; full table in `eval/results/README.md`):
@@ -258,6 +259,7 @@ sre-agent/
 ├── baseline/
 │   └── rules.py                # rule-based runbook agent for comparison
 │
+├── ui/                         # web console (python -m ui): FastAPI + one plain JS page
 ├── eval/
 │   ├── run.py                  # runs every scenario against agent and baseline
 │   └── report.py               # results table (markdown + CSV)

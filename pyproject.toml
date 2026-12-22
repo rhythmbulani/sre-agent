@@ -4,7 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 # The demo services run in Docker; on the host we only install the tooling packages.
-include = ["injector*", "agent*", "baseline*", "eval*"]
+include = ["injector*", "agent*", "baseline*", "eval*", "ui*"]
+
+[tool.setuptools.package-data]
+ui = ["static/*"]
 
 [project]
 name = "sre-agent"
@@ -27,6 +30,11 @@ demo = [
     "psycopg[binary]>=3.2",
     "redis>=5.0",
 ]
+# The web console (python -m ui). Both are already in "demo".
+ui = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
@@ -47,4 +55,4 @@ target-version = "py311"
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["common", "gateway", "orders", "payments", "inventory", "loadgen", "injector", "agent", "baseline", "eval"]
+known-first-party = ["common", "gateway", "orders", "payments", "inventory", "loadgen", "injector", "agent", "baseline", "eval", "ui"]
