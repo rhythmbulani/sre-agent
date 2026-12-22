@@ -56,6 +56,11 @@ header :focus-visible { outline-color: #fff; }
 .spark b { display: block; font-size: 18px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .spark span { font-size: 13px; color: var(--muted); }
 .spark svg { width: 100%; height: 44px; display: block; overflow: visible; }
+.copies { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.copies caption { text-align: left; color: var(--muted); padding-bottom: 2px; }
+.copies th, .copies td { text-align: right; font-weight: 400; padding: 3px 0 3px 6px; border-top: 1px solid var(--line); }
+.copies th:first-child { text-align: left; padding-left: 0; }
+.copies thead th { color: var(--muted); border-top: 0; }
 .facts { margin: 8px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 13px; padding: 4px 8px; border-radius: 4px; z-index: 5; white-space: nowrap; }
 

@@ -64,6 +64,14 @@ class Monitor:
             s: submit(attempt, "Docker", lambda s=s: self.ctx.docker.status(s), [])
             for s in READABLE_SERVICES
         }
+        # Per-copy numbers only matter (and only cost queries) while something is scaled.
+        copies: dict[str, dict[str, list]] = {}
+        if any(len(f.result()) > 1 for f in status.values()):
+            found = {
+                m: submit(attempt, "Prometheus", lambda m=m: self._metric_per_copy(m), {})
+                for m in METRICS
+            }
+            copies = {m: f.result() for m, f in found.items()}
         services = []
         for name in READABLE_SERVICES:
             containers = [c.__dict__ for c in status[name].result()]
@@ -77,6 +85,15 @@ class Monitor:
                         for c in containers
                     ),
                     "metrics": {m: metrics[m].result().get(name, []) for m in METRICS},
+                    "copies": [
+                        {
+                            "name": c["name"],
+                            "metrics": {m: copies[m].get(c["name"], []) for m in METRICS},
+                        }
+                        for c in containers
+                    ]
+                    if len(containers) > 1
+                    else [],
                     "cooldown_s": round(self.policy.cooldown_left(name)),
                 }
             )
@@ -94,6 +111,15 @@ class Monitor:
         series = self.ctx.prom.query_range(build_query(name, None), WINDOW_MIN)
         return {
             s.labels.get("service", "?"): [[round(t), round(v, 5)] for t, v in s.points]
+            for s in series
+        }
+
+    def _metric_per_copy(self, name: str) -> dict[str, list]:
+        series = self.ctx.prom.query_range(build_query(name, None, per_copy=True), WINDOW_MIN)
+        return {  # the instance is "container-name:port"
+            s.labels.get("instance", "?").split(":")[0]: [
+                [round(t), round(v, 5)] for t, v in s.points
+            ]
             for s in series
         }
 

@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent.approval import ApprovalRequest, PendingApprover
+from agent.infra.prometheus import Series
 from agent.llm.fake import ScriptedProvider
 from agent.respond import Responder
 from agent.verify import Verifier
@@ -219,6 +220,23 @@ def test_state_lists_services_and_survives_missing_ollama(world):
     state = world.get("/api/state").json()
     assert {s["name"] for s in state["services"]} >= {"gateway", "orders", "payments", "redis"}
     assert state["models"] is None and any("Ollama" in e for e in state["errors"])
+
+
+def test_each_copy_of_a_scaled_service_gets_its_own_numbers(tmp_path):
+    def cpu(name, value):
+        return Series({"service": "inventory", "instance": f"{name}:8000"}, [(1.0, value)])
+
+    first, extra = "sre-demo-inventory-1", "sre-demo-inventory-extra-1"
+    prom = FakeProm(
+        {"max by (instance, service) (rate(process_cpu": [cpu(first, 0.6), cpu(extra, 0.5)]}
+    )
+    copies = [status("inventory"), status("inventory", name=extra, extra_replica=True)]
+    ctx = make_ctx(tmp_path, prom=prom, docker=FakeDocker({"inventory": copies}))
+    ctx.settings.ollama_url = "http://127.0.0.1:1"
+    services = {s["name"]: s for s in Monitor(ctx.settings, ctx).snapshot()["services"]}
+    shown = {c["name"]: c["metrics"]["cpu"] for c in services["inventory"]["copies"]}
+    assert shown == {first: [[1, 0.6]], extra: [[1, 0.5]]}
+    assert services["orders"]["copies"] == []
 
 
 def test_page_and_port(world):

@@ -63,9 +63,11 @@ METRICS: dict[str, MetricDef] = {
 }
 
 
-def build_query(metric: str, service: str | None) -> str:
+def build_query(metric: str, service: str | None, per_copy: bool = False) -> str:
+    """`per_copy` splits a service into its replicas (used by the web UI)."""
     sel = f'service="{service}"' if service else 'service=~".+"'
-    return METRICS[metric].promql.format(sel=sel)
+    query = METRICS[metric].promql.format(sel=sel)
+    return query.replace("by (service", "by (instance, service") if per_copy else query
 
 
 def fmt(value: float, unit: str) -> str:

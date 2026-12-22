@@ -77,6 +77,21 @@
     return c.health && c.health !== "healthy" ? c.health : "running";
   }
 
+  // One row per copy, so it is visible how the load is shared after scaling.
+  function copiesTable(s) {
+    const cell = (points, fmt) => el("td", { textContent: last(points) === null ? "–" : fmt(last(points)) });
+    const rows = s.copies.map((c) => el("tr", {},
+      el("th", { scope: "row", textContent: c.name.replace(/^sre-demo-/, ""), title: c.name }),
+      cell(c.metrics.request_rate, (v) => v.toFixed(1)),
+      cell(c.metrics.p95_latency, SPARKS.find((k) => k.key === "p95_latency").fmt),
+      cell(c.metrics.cpu, pct),
+      cell(c.metrics.memory, (v) => `${Math.round(v / 1e6)} MB`)));
+    return el("table", { className: "copies" },
+      el("caption", { textContent: `Each of the ${s.copies.length} copies` }),
+      el("thead", {}, el("tr", {}, ...["Copy", "req/s", "p95", "CPU", "Mem"].map((h) => el("th", { scope: "col", textContent: h })))),
+      el("tbody", {}, ...rows));
+  }
+
   function serviceCard(s, alerts, now) {
     const mine = alerts.filter((a) => a.service === s.name);
     const state = !s.up ? "bad" : mine.length ? "warn" : "good";
@@ -98,6 +113,7 @@
       s.containers.length > 1 && `${s.containers.length} copies`,
     ].filter(Boolean);
     card.append(el("p", { className: "facts", textContent: facts.join(" · ") || "no metrics" }));
+    if (s.copies.length) card.append(copiesTable(s));
     if (s.cooldown_s > 0) card.append(el("p", { className: "facts", textContent: `Cooldown: the agent may act on it again in ${mmss(s.cooldown_s)}` }));
     return card;
   }
@@ -180,6 +196,7 @@
       case "llm_invalid": return line(`Model output was invalid (${e.stage}, attempt ${e.attempt})`, e.error);
       case "gather_abandoned": return line("Stopped gathering evidence and moved on to the diagnosis", e.reason);
       case "second_look": return line("Asked the model to check its answer once more", e.reason);
+      case "second_try": return line(`The first fix (${actionWords(e.tried)}) did not work. Investigating again for a different one`, e.outcome);
       case "escalation": return line("Investigation stopped, handing over to a human", e.reason);
       case "decision": return diagnosisBody(e.diagnosis);
       case "action_skipped": return line("No action needed", e.reason);
@@ -220,7 +237,10 @@
 
   // ---- progress, approval, outcome ----------------------------------------
   function renderSteps(run) {
-    const has = (k) => run.events.find((e) => e.kind === k);
+    // After a failed first fix the steps show the second try.
+    const again = run.events.findIndex((e) => e.kind === "second_try");
+    const events = run.events.slice(again + 1);
+    const has = (k) => events.find((e) => e.kind === k);
     const at = (name) => (run.phases || []).find((p) => p.name === name)?.at;
     const ended = Boolean(run.ended_at) || !run.phases;
     const policy = has("policy_decision"), verify = has("verify"), result = has("action_result"), decided = has("decision") || has("escalation");
@@ -228,7 +248,8 @@
     const steps = [];
     if (run.scenario) steps.push(["Inject", at("waiting_for_alert"), run.phase === "resetting" ? "resetting first" : run.scenario.id]);
     if (run.phases) steps.push(["Alert", at("responding"), at("responding") && at("waiting_for_alert") ? `after ${secs(at("responding") - at("waiting_for_alert"))}` : ""]);
-    steps.push(["Investigate", decided, decided ? `took ${secs(decided.t)}` : ""]);
+    if (again >= 0) steps.push(["First fix", true, "did not work", true]);
+    steps.push([again >= 0 ? "Look again" : "Investigate", decided, decided && again < 0 ? `took ${secs(decided.t)}` : ""]);
     steps.push(["Approve", (policy && (!policy.allowed || !policy.needs_approval)) || approval || has("action_skipped"),
       !policy ? "" : !policy.allowed ? "refused by policy" : approval ? (approval.approved ? "by you" : "rejected") : policy.needs_approval ? "waiting for you" : "automatic, low risk",
       policy && (!policy.allowed || (approval && !approval.approved))]);
@@ -276,7 +297,7 @@
     recovered: ["good", "Fixed, and recovery is verified"],
     no_action: ["warn", "The agent decided no fix was needed"],
     escalated: ["warn", "Handed over to a human, nothing was changed"],
-    not_recovered: ["bad", "The fix did not work, handed over to a human"],
+    not_recovered: ["bad", "Not fixed, handed over to a human"],
     failed: ["bad", "The run could not finish"],
     clean: ["good", "Services are reset and healthy"],
   };
@@ -287,11 +308,14 @@
     $("outcome").hidden = !finished || !status;
     if (!finished || !status) return;
     const [cls, title] = OUTCOMES[status] || ["warn", status];
-    const did = run.events.find((e) => e.kind === "action_start");
-    const got = run.events.find((e) => e.kind === "action_result");
-    const verify = run.events.find((e) => e.kind === "verify");
+    const verify = run.events.findLast((e) => e.kind === "verify");
     const lines = [];
-    if (did) lines.push(`Fix it ran: ${actionWords(did.action)}.${got ? ` Result: ${got.summary}.` : ""}`);
+    const fixes = run.events.filter((e) => e.kind === "action_start");
+    const results = run.events.filter((e) => e.kind === "action_result");
+    fixes.forEach((f, i) => {
+      const which = fixes.length < 2 ? "Fix it ran" : i ? "Second fix" : "First fix, which did not work";
+      lines.push(`${which}: ${actionWords(f.action)}.${results[i] ? ` Result: ${results[i].summary}.` : ""}`);
+    });
     if (verify && verify.recovered) lines.push(`Alerts cleared and a test order passed ${secs(verify.seconds)} after the fix.${run.seconds_to_recovery ? ` ${secs(run.seconds_to_recovery)} from alert to verified recovery.` : ""}`);
     if (status !== "recovered" && (run.error || (end && end.reason))) lines.push(`Reason: ${run.error || end.reason}`);
     if (run.score) {
