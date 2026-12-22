@@ -88,7 +88,10 @@ class Policy:
         return True
 
     # ---- the decision ---------------------------------------------------
-    def check(self, tool: Tool, args: ToolInput) -> Decision:
+    def check(self, tool: Tool, args: ToolInput, touched: frozenset[str] = frozenset()) -> Decision:
+        """`touched`: services this same incident already acted on. The cooldown stops
+        incidents from acting on a service over and over; it does not block the one
+        second try inside an incident, which `max_fixes` limits instead."""
         risk = tool.risk.value
 
         def deny(rule: str, reason: str) -> Decision:
@@ -103,7 +106,7 @@ class Policy:
             return deny("scope", f"{tool.name} may not touch {service!r}")
         if tool.name == "scale_service" and not 1 <= args.replicas <= MAX_REPLICAS:
             return deny("replicas", f"replicas must be 1..{MAX_REPLICAS}, got {args.replicas}")
-        if (left := self.cooldown_left(service)) > 0:
+        if service not in touched and (left := self.cooldown_left(service)) > 0:
             return deny("cooldown", f"{service} was changed recently; cooldown {left:.0f}s left")
         if self.lock_held():
             return deny("one_at_a_time", "another action is in progress")

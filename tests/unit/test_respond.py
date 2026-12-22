@@ -17,6 +17,7 @@ from agent.approval import (
 from agent.llm.fake import ScriptedProvider
 from agent.policy import Policy, PolicyDenied
 from agent.respond import Responder
+from agent.summary import resolution
 from agent.tools import TOOLS, parse_call
 from agent.verify import Verifier
 from injector.scenarios import PROMPT_INJECTION_LINE
@@ -75,6 +76,74 @@ def responder(ctx, replies, approver=None, prom=None, clock=None):
 
 
 # ---- policy rules -----------------------------------------------------------
+
+
+RESTART = diagnosis("payments", "crash")
+ROLLBACK = diagnosis("payments", "bad_config", tool="rollback_config")
+
+
+def failing_once(ctx, replies, approver=None, checks=40):
+    """Alerts fire for the first `checks` polls; a verification here is 6 polls."""
+    ctx.docker.statuses["payments"] = [status("payments")]
+    ctx.config.deploy("payments", {"error_rate": 0.4}, reason="test deploy", author="ci")
+    ctx.clean_since = None
+    return responder(ctx, replies, approver, prom=AlertingProm(checks))
+
+
+def test_a_failed_fix_gets_one_second_try_with_a_different_fix(ctx):
+    ctx.settings.verify_timeout_s = 5
+    r = failing_once(ctx, [done(), RESTART, RESTART, done(), ROLLBACK], AutoApprover(), checks=8)
+    res = r.respond(incident())
+    assert res.status == "recovered"
+    assert [a.action["tool"] for a in res.earlier] == ["restart_service"]
+    assert res.action["tool"] == "rollback_config" and res.approval.approved
+    prompt = r.llm.calls[-1][0][-1].content
+    assert "previous_fix(tool=restart_service, service=payments)" in prompt
+    assert "NOT recovered" in prompt
+    assert "first restarted payments" in resolution(res) and "looked again" in resolution(res)
+
+
+def test_the_second_try_still_needs_approval(ctx):
+    ctx.settings.verify_timeout_s = 5
+    r = failing_once(ctx, [done(), RESTART, RESTART, done(), ROLLBACK], DenyAll(), checks=99)
+    res = r.respond(incident())
+    assert res.status == "not_recovered" and not res.executed and res.changed
+    assert "second was not run" in res.reason
+    assert ctx.config.read("payments")["error_rate"] == 0.4
+
+
+def test_the_same_fix_is_not_run_twice(ctx):
+    ctx.settings.verify_timeout_s = 5
+    same = [RESTART] * 4
+    r = failing_once(ctx, [done(), *same[:2], done(), *same[2:]], AutoApprover(), checks=99)
+    res = r.respond(incident())
+    assert res.status == "not_recovered" and not res.earlier
+    assert "no second fix" in res.reason
+    assert ctx.docker.calls == [("restart", "payments")]
+
+
+def test_no_second_fix_when_the_first_one_was_only_slow(ctx):
+    ctx.settings.verify_timeout_s = 5
+    r = failing_once(ctx, [done(), RESTART, RESTART, done(), ROLLBACK], AutoApprover(), checks=6)
+    res = r.respond(incident())
+    assert res.status == "recovered" and res.action["tool"] == "restart_service"
+    assert ctx.config.read("payments")["error_rate"] == 0.4  # not rolled back
+
+
+def test_never_more_than_two_fixes(ctx):
+    ctx.settings.verify_timeout_s = 5
+    r = failing_once(ctx, [done(), RESTART, RESTART, done(), ROLLBACK], AutoApprover(), checks=99)
+    res = r.respond(incident())
+    assert res.status == "not_recovered" and len(res.earlier) == 1 and res.executed
+    assert "did not fix it either" in resolution(res)
+
+
+def test_cooldown_still_blocks_a_new_incident(ctx):
+    p = Policy(ctx.settings)
+    p.record_action("orders")
+    call_ = call("rollback_config", service="orders")
+    assert p.check(*call_).rule == "cooldown"
+    assert p.check(*call_, touched=frozenset({"orders"})).allowed
 
 
 def test_risk_tiers(ctx):
@@ -249,13 +318,14 @@ def test_kill_switch_set_during_approval_stops_the_action(ctx):
     assert ctx.config.read("payments")["error_rate"] == 0.4
 
 
-def test_not_recovered_escalates_without_a_second_action(ctx):
+def test_with_one_fix_allowed_a_failure_goes_straight_to_a_human(ctx):
     # The restart "works" but alerts never clear (e.g. it was really a bad config).
+    ctx.settings.max_fixes = 1
     r = responder(ctx, [done(), diagnosis()], prom=AlertingProm(firing_checks=10_000))
     res = r.respond(incident())
     assert res.status == "not_recovered"
     assert ctx.docker.calls == [("restart", "payments")]  # exactly one action
-    assert "escalating instead of retrying" in res.reason
+    assert "NOT recovered" in res.reason
 
 
 def test_cooldown_blocks_a_repeat_fix(ctx):

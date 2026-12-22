@@ -76,27 +76,54 @@ def _action_words(action: dict) -> str:
     }[action["tool"]]
 
 
+def _did(attempt) -> str:
+    text = _action_words(attempt.action)
+    if attempt.approval:
+        by = attempt.approval.by
+        text += f" after {'a human' if by == 'human' else f'the {by}'} approved it"
+    return text
+
+
+def _still(verify) -> str:
+    alerts = ", ".join(verify.last.get("alerts", [])) if verify else ""
+    return f"alerts still firing: {alerts}" if alerts else "the system was not healthy again"
+
+
+def _after_second_try(res: ResponseResult) -> str:
+    first = res.earlier[0]
+    start = f"The agent first {_did(first)}, but that did not fix it ({_still(first.verify)})."
+    if res.status == "recovered":
+        return (
+            f"{start} It looked again and {_did(res)}. The alerts then cleared and a test order "
+            f"went through, confirmed {res.verify.seconds:.0f} seconds after the second fix."
+        )
+    if not res.executed:
+        why = (res.reason or "the agent could not finish").rstrip(".")
+        return f"Not solved. {start} A human needs to look: {why}."
+    return (
+        f"Not solved. {start} It looked again and {_did(res)}, which did not fix it either "
+        f"({_still(res.verify)}). The agent stopped and handed over to a human."
+    )
+
+
 def resolution(res: ResponseResult) -> str:
     """How it ended, from recorded facts only."""
     if res.status == "no_action":
         return "Nothing was changed: the agent judged that no fix was needed."
+    if res.earlier:
+        return _after_second_try(res)
     if not res.executed:
         why = (res.reason or "the agent could not finish").rstrip(".")
         return f"Not solved by the agent. Nothing was changed, and a human needs to look: {why}."
-    did = f"The agent {_action_words(res.action)}"
-    if res.approval:
-        who = "a human" if res.approval.by == "human" else f"the {res.approval.by}"
-        did += f" after {who} approved it"
+    did = f"The agent {_did(res)}"
     if res.status == "recovered":
         return (
             f"{did}. The alerts then cleared and a test order went through, "
             f"confirmed {res.verify.seconds:.0f} seconds after the fix."
         )
-    alerts = ", ".join(res.verify.last.get("alerts", [])) if res.verify else ""
-    still = f"alerts still firing: {alerts}" if alerts else "the system was not healthy again"
     return (
-        f"Not solved. {did}, but that did not fix it ({still}), so the cause above may be "
-        "wrong. The agent stopped and handed over to a human."
+        f"Not solved. {did}, but that did not fix it ({_still(res.verify)}), so the cause "
+        "above may be wrong. The agent stopped and handed over to a human."
     )
 
 

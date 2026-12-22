@@ -79,10 +79,10 @@ each; full table in `eval/results/README.md`):
   risk tier. The kill switch and lock are checked again right before executing,
   so a kill switch flipped while waiting for approval still stops the action.
   The approval prompt needs a typed `yes`, and it says no when there is no
-  terminal. The cooldown starts even if the action fails. Recovery means two
-  clean checks in a row (no alert firing, the smoke check passing, and the
-  service healthy) within 180 s. Otherwise the agent escalates and does not
-  try a second action. `--approve-all` exists for the evaluation only, and the
+  terminal. The cooldown starts even if the action fails. Recovery means
+  eight clean checks in a row, about 35 s (no alert firing, the smoke check passing, and the
+  service healthy) within 180 s. Otherwise the agent looks again and may try
+  one different fix (since 22 Dec 2026), then escalates. `--approve-all` exists for the evaluation only, and the
   audit log records that no human approved.
 - **Phase 4 live runs** (real model on CPU, `python -m agent scenario <id> --act`):
   S01 and S02 were fixed by an automatic restart and verified recovered. In S04
@@ -435,7 +435,7 @@ each one gets its own unit test.
 | Cooldown | 5 min per service after a write action. |
 | Replica limits | Scale between 1 and 3. |
 | Kill switch | If `runs/KILL` exists or `SRE_AGENT_KILL=1`, every write is refused. Checked immediately before execution, not just at start. |
-| Verify, don't retry | After an action: wait, then check alert cleared + smoke check + metrics back near baseline. If not recovered, escalate. No second automatic action. |
+| Verify, then one second try | After an action: wait, then check alert cleared + smoke check. If not recovered, investigate again and try one different fix through the same policy and approval, then escalate. (Changed 22 Dec 2026; before, it escalated after the first.) |
 | Untrusted data | Logs and metrics go only into a clearly delimited "observations" section of the prompt, after summarization. They can never become tool arguments directly (arguments are enums). |
 | Audit | Every prompt, model output, tool call, result, policy decision and approval is a line in `runs/<incident-id>/audit.jsonl`. |
 

@@ -3,7 +3,7 @@
 Recovered means, for `verify_passes` checks in a row: no alert firing, the
 end-to-end smoke check passes, and every container of the touched service is
 running and healthy. If that does not happen within `verify_timeout_s`, the
-agent escalates. It never tries a second action on its own.
+caller decides what is next: one more try with a different fix, then a human.
 """
 
 from __future__ import annotations

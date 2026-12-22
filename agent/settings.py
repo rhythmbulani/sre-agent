@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from common.ports import host_url  # demo/ is on the path (agent/__init__.py)
 
@@ -39,6 +39,7 @@ class Settings(BaseModel):
     kill_file: Path = REPO_ROOT / "runs" / "KILL"  # so does this file existing
     cooldown_s: float = 300.0  # per service, after any write action on it
     lock_stale_s: float = 900.0  # an action lock older than this is from a dead process
+    max_fixes: int = Field(2, ge=1, le=2)  # tries per incident before a human takes over
     verify_timeout_s: float = 180.0  # how long recovery may take before escalating
     verify_poll_s: float = 5.0
     # Consecutive healthy checks (35 s) before calling it recovered. A restart clears a

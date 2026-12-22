@@ -60,6 +60,8 @@ def run_case(sid: str, system: str, lab: Lab, settings: Settings) -> dict | None
         return None
     # Each case is an independent incident: start with no cooldowns from the last one.
     shutil.rmtree(settings.runs_dir / "policy", ignore_errors=True)
+    # One fix each, like the baseline: this measures how good the first answer is.
+    settings = settings.model_copy(update={"max_fixes": 1})
     ctx = ToolContext.from_settings(settings)
     ctx.clean_since = time.time()  # the previous case is not evidence for this one
     t0 = time.monotonic()

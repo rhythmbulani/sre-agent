@@ -57,6 +57,8 @@ def print_result(r: InvestigationResult, act: bool = False) -> None:
 
 def print_response(res) -> None:
     print(f"\n=== response: {res.status} ===")
+    for a in res.earlier:
+        print(f"first fix: {a.action}: {a.verify.line()}")
     if res.action:
         print(f"action: {res.action}")
     if res.decision:

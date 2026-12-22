@@ -123,7 +123,7 @@ class Runner:
         for iid in sorted(found, reverse=True)[:limit]:
             events = read_events(self.audit_path(iid))
             end = next((e for e in reversed(events) if e["kind"] == "response_end"), None)
-            decision = next((e for e in events if e["kind"] == "decision"), None)
+            decision = next((e for e in reversed(events) if e["kind"] == "decision"), None)
             top = decision["diagnosis"]["hypotheses"][0] if decision else None
             out.append(
                 {

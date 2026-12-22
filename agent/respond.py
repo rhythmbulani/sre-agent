@@ -5,7 +5,8 @@
       -> policy check  -- denied      -> escalate
       -> approval (medium/high risk)  -- rejected -> escalate
       -> execute (under the action lock, kill switch re-checked)
-      -> verify recovery               -- not recovered -> escalate (no retry)
+      -> verify recovery               -- not recovered -> one more try with a different
+                                          fix, through all the same checks, then escalate
       -> closing summary (optional) and report
 
 The model's output never reaches Docker directly: the proposed action is a
@@ -23,13 +24,23 @@ from pydantic import ValidationError
 from agent.approval import ApprovalDecision, ApprovalRequest, Approver
 from agent.detect import Incident
 from agent.llm.base import LLMProvider
-from agent.loop import InvestigationResult, Investigator
+from agent.loop import Escalation, InvestigationResult, Investigator
 from agent.policy import Decision, Policy, PolicyDenied
-from agent.schemas import ProposedAction
+from agent.schemas import Diagnosis, ProposedAction
 from agent.summary import IncidentSummary, summarize
 from agent.tools import parse_call
 from agent.tools.base import ToolContext
 from agent.verify import Verifier, VerifyResult
+
+
+@dataclass
+class Attempt:
+    """A fix that ran and did not work, before the second try."""
+
+    action: dict
+    approval: ApprovalDecision | None
+    action_output: str | None
+    verify: VerifyResult
 
 
 @dataclass
@@ -40,7 +51,7 @@ class ResponseResult:
     action: dict | None = None  # tool + args that were (or would have been) run
     decision: Decision | None = None
     approval: ApprovalDecision | None = None
-    executed: bool = False
+    executed: bool = False  # the latest action; see `changed` for the whole incident
     action_output: str | None = None
     verify: VerifyResult | None = None
     reason: str | None = None
@@ -48,6 +59,11 @@ class ResponseResult:
     report_path: str | None = None
     summary: IncidentSummary | None = None
     notes: list[str] = field(default_factory=list)
+    earlier: list[Attempt] = field(default_factory=list)
+
+    @property
+    def changed(self) -> bool:
+        return self.executed or bool(self.earlier)
 
 
 def action_call(act: ProposedAction, reason: str) -> tuple[str, dict]:
@@ -85,7 +101,7 @@ class Responder:
 
         def finish(status: str, reason: str | None = None) -> ResponseResult:
             res.status, res.reason = status, reason
-            audit.write("response_end", status=status, reason=reason, executed=res.executed)
+            audit.write("response_end", status=status, reason=reason, executed=res.changed)
             if self.summarize:
                 res.summary = summarize(self.llm, res, audit)
             res.report_path = self._report(res)
@@ -99,12 +115,50 @@ class Responder:
             audit.write("action_skipped", reason="model judged no action needed")
             return finish("no_action", "no action needed (judged a false alarm or self-healing)")
 
-        top = d.hypotheses[0]
-        evidence = [f"[{e.observation}] {e.fact}" for e in top.evidence]
-        self.carry_out(res, incident.id, act, d.summary, d.rationale, evidence, audit)
+        self._try_fix(res, incident.id, d, audit)
+        while res.status == "not_recovered" and len(res.earlier) + 1 < self.ctx.settings.max_fixes:
+            if not self._try_again(res, incident.id, audit):
+                break
         if res.status == "recovered":
             res.seconds_to_recovery = round(time.monotonic() - t0, 1)
         return finish(res.status, res.reason)
+
+    def _try_fix(self, res: ResponseResult, incident_id: str, d: Diagnosis, audit) -> None:
+        evidence = [f"[{e.observation}] {e.fact}" for e in d.hypotheses[0].evidence]
+        self.carry_out(res, incident_id, d.proposed_action, d.summary, d.rationale, evidence, audit)
+
+    def _try_again(self, res: ResponseResult, incident_id: str, audit) -> bool:
+        """The fix ran but did not work: investigate again and run one different fix.
+        Returns False if no second fix was run, with the reason in res.reason."""
+        first = Attempt(res.action, res.approval, res.action_output, res.verify)
+        failed = res.verify.line()
+        tried = [a.action for a in res.earlier] + [res.action]
+        try:
+            d = self.investigator.reconsider(res.investigation, tried, failed)
+        except Escalation as exc:
+            res.reason = f"{failed}; no second fix: {exc}"
+            return False
+        # Some fixes just take longer than the verification waits. Look before acting again.
+        service = res.action["service"]
+        now = self.verifier.check(service)
+        if not now["alerts"] and now["smoke"] and now["service_ok"]:
+            v = self.verifier.verify(service)
+            audit.write("verify", recovered=v.recovered, seconds=round(v.seconds, 1), last=v.last)
+            if v.recovered:
+                res.verify, res.status, res.reason = v, "recovered", None
+                res.notes.append("The first fix worked, but only after the verification had ended.")
+                return False
+        if d.proposed_action.tool == "none":
+            res.reason = f"{failed}; the agent found no other fix"
+            return False
+        res.earlier.append(first)
+        res.approval = res.action_output = res.verify = res.decision = None
+        res.executed = False
+        self._try_fix(res, incident_id, d, audit)
+        if res.status == "escalated":  # refused or rejected, but the first fix did run
+            res.status = "not_recovered"
+            res.reason = f"the first fix did not work and the second was not run: {res.reason}"
+        return True
 
     def carry_out(
         self,
@@ -130,7 +184,8 @@ class Responder:
         except ValidationError as exc:
             return stop("escalated", f"proposed action is invalid: {exc.errors()[0]['msg']}")
 
-        decision = self.policy.check(tool, parsed)
+        touched = frozenset(a.action["service"] for a in res.earlier)
+        decision = self.policy.check(tool, parsed, touched)
         res.decision = decision
         audit.write("policy_decision", action=res.action, **decision.__dict__)
         if not decision.allowed:
@@ -161,21 +216,27 @@ class Responder:
         res.verify = v
         audit.write("verify", recovered=v.recovered, seconds=round(v.seconds, 1), last=v.last)
         if not v.recovered:
-            # No second automatic action: a human looks at it now.
-            return stop("not_recovered", v.line() + "; escalating instead of retrying")
+            return stop("not_recovered", v.line())
         return stop("recovered")
 
     def _report(self, res: ResponseResult) -> str | None:
         inv = res.investigation
         actions: list[str] = []
+
+        def words(action: dict) -> str:
+            args = " ".join(f"{k}={v}" for k, v in action.items() if k != "tool")
+            return f"{action['tool']} {args}"
+
+        def ran(a: Attempt | ResponseResult) -> str:
+            who = f", approved by {a.approval.by}" if a.approval else ", automatic (low risk)"
+            return f"Executed: {words(a.action)}{who}. Result: {a.action_output}"
+
+        for a in res.earlier:
+            actions.append(f"{ran(a)}. This did not work: {a.verify.line()}")
         if res.action:
-            desc = " ".join(f"{k}={v}" for k, v in res.action.items() if k != "tool")
-            desc = f"{res.action['tool']} {desc}"
+            desc = words(res.action)
             if res.executed:
-                who = (
-                    f", approved by {res.approval.by}" if res.approval else ", automatic (low risk)"
-                )
-                actions.append(f"Executed: {desc}{who}. Result: {res.action_output}")
+                actions.append(ran(res))
             else:
                 actions.append(f"Proposed but NOT executed: {desc}.")
         elif res.status == "no_action":
@@ -184,7 +245,7 @@ class Responder:
             "recovered": f"Recovered. {res.verify.line() if res.verify else ''}",
             "no_action": "No change made. A human should confirm the alert cleared.",
         }.get(res.status, f"Escalated to a human: {res.reason}")
-        follow = []
+        follow = list(res.notes)
         if res.seconds_to_recovery is not None:
             follow.append(
                 f"Time from investigation start to verified recovery: "

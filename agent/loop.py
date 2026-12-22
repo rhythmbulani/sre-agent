@@ -125,16 +125,50 @@ class Investigator:
         )
         return result
 
+    def reconsider(self, result: InvestigationResult, tried: list[dict], outcome: str) -> Diagnosis:
+        """The first fix did not work: look again and name a different one.
+
+        Gets a fresh step, token and time budget, because verification alone can use up
+        the time cap. Updates `result` in place; raises Escalation if there is no answer."""
+        self.audit.write("second_try", tried=tried[-1], outcome=outcome)
+        self.tried = tried
+        self._start_budget()
+        self.observations.append(
+            Observation(
+                len(self.observations) + 1,
+                "previous_fix",
+                {k: v for k, v in tried[-1].items() if v is not None},
+                f"{outcome}\nThe earlier diagnosis was wrong or incomplete. Observations above "
+                "this one are from before the fix; the ones below are from now.",
+                auto=True,
+            )
+        )
+        try:
+            for name, args in TRIAGE:
+                self._run_tool(name, args, auto=True)
+            self._gather(max_calls=2)
+            result.diagnosis = self._diagnose()
+            self.audit.write("decision", diagnosis=result.diagnosis.model_dump())
+        finally:
+            result.steps = self.steps
+            result.prompt_tokens = self.prompt_tokens
+            result.completion_tokens = self.completion_tokens
+            result.invalid_outputs = self.invalid_outputs
+            result.redacted_lines = self.redacted
+            result.seconds = round(time.monotonic() - self.t0, 2)
+        return result.diagnosis
+
     # ---- stages --------------------------------------------------------
-    def _gather(self) -> None:
+    def _gather(self, max_calls: int | None = None) -> None:
+        max_calls = max_calls or self.s.max_gather_calls
         calls = 0
         seen = {(o.tool, json.dumps(o.args, sort_keys=True)) for o in self.observations}
-        while calls < self.s.max_gather_calls:
+        while calls < max_calls:
             # Keep two steps for the diagnosis (and its possible retry).
-            if self.steps + 2 >= self.s.max_steps:
+            if self.steps - self._budget[0] + 2 >= self.s.max_steps:
                 self._note("gather stopped: step budget reserved for diagnosis")
                 return
-            left = self.s.max_gather_calls - calls
+            left = max_calls - calls
 
             def build(left=left):
                 return gather_messages(
@@ -163,7 +197,7 @@ class Investigator:
                 continue
             seen.add(key)
             self._run_tool(step.tool, step.args, auto=False)
-        self._note(f"gather stopped: {self.s.max_gather_calls} tool calls used")
+        self._note(f"gather stopped: {max_calls} tool calls used")
 
     def _diagnose(self) -> Diagnosis:
         def build():
@@ -171,7 +205,7 @@ class Investigator:
 
         diagnosis = self._ask("diagnose", build, Diagnosis, self._check_diagnosis)
         doubt = self._restart_doubt(diagnosis)
-        if doubt is None or self.steps >= self.s.max_steps:
+        if doubt is None or self.steps - self._budget[0] >= self.s.max_steps:
             return diagnosis
         # The model decides: whatever it answers the second time stands.
         self._note(f"second look: {doubt}")
@@ -225,6 +259,12 @@ class Investigator:
                         f"hypothesis {h.rank} cites observation [{e.observation}] but only "
                         f"[1]..[{n}] exist"
                     )
+        act = d.proposed_action
+        if any(act.tool == t["tool"] and act.service == t.get("service") for t in self.tried):
+            return (
+                f"{act.tool} on {act.service} was already tried in this incident and did not "
+                "fix it. Propose a different fix, or tool none if you have no better idea"
+            )
         return None
 
     # ---- the guarded model call ---------------------------------------
@@ -262,11 +302,12 @@ class Investigator:
         raise InvalidOutput(f"model gave invalid {stage} output twice")
 
     def _check_caps(self) -> None:
-        if self.steps >= self.s.max_steps:
+        steps, tokens, started = self._budget
+        if self.steps - steps >= self.s.max_steps:
             raise Escalation(f"step cap reached ({self.s.max_steps} model calls)")
-        if self.prompt_tokens + self.completion_tokens >= self.s.max_incident_tokens:
+        if self.prompt_tokens + self.completion_tokens - tokens >= self.s.max_incident_tokens:
             raise Escalation(f"token cap reached ({self.s.max_incident_tokens})")
-        if time.monotonic() - self.t0 >= self.s.max_incident_seconds:
+        if time.monotonic() - started >= self.s.max_incident_seconds:
             raise Escalation(f"time cap reached ({self.s.max_incident_seconds:.0f}s)")
 
     # ---- helpers -------------------------------------------------------
@@ -280,6 +321,16 @@ class Investigator:
         self.invalid_outputs = self.redacted = 0
         self.timeline: list[str] = []
         self.t0 = time.monotonic()
+        self.tried: list[dict] = []
+        self._start_budget()
+
+    def _start_budget(self) -> None:
+        """The caps count from here: once per try, not per incident."""
+        self._budget = (
+            self.steps,
+            self.prompt_tokens + self.completion_tokens,
+            time.monotonic(),
+        )
 
     def _count(self, p: int, c: int) -> None:
         self.prompt_tokens += p
