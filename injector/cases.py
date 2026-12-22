@@ -24,6 +24,19 @@ def deploy(service: str, patch: dict, reason: str) -> Inject:
     return lambda lab: lab.deploy(service, patch, reason=reason)
 
 
+def condition(service: str, **spec) -> Inject:
+    return lambda lab: lab.condition(service, **spec)
+
+
+# The two deploys that leak: no cache limit, and connections that are never closed.
+def leak_memory(service: str) -> Inject:
+    return deploy(service, {"cache_max_items": 0}, "raise cache hit rate")
+
+
+def leak_connections(service: str) -> Inject:
+    return deploy(service, {"db_close_idle": False}, "keep database connections warm")
+
+
 def stop(service: str) -> Inject:
     return lambda lab: lab.stop(service)
 
@@ -41,7 +54,17 @@ def both(*steps: Inject) -> Inject:
 
 
 def case(
-    cid, title, inject, service, cause, fix, alerts, acceptable=(), tags=(), other_causes=()
+    cid,
+    title,
+    inject,
+    service,
+    cause,
+    fix,
+    alerts,
+    acceptable=(),
+    tags=(),
+    other_causes=(),
+    also_causes=(),
 ) -> Scenario:
     return Scenario(
         cid,
@@ -54,6 +77,7 @@ def case(
         tuple(alerts),
         tags=tuple(tags),
         other_causes=tuple(other_causes),
+        also_causes=tuple(also_causes),
     )
 
 
@@ -144,49 +168,50 @@ VARIANTS: list[Scenario] = [
     case(
         "S05b",
         "CPU saturation: orders",
-        fault("orders", cpu_burn=True),
+        condition("orders", load_cores=1.0),
         "orders",
         Cause.CPU_SATURATION,
         [Action("scale_service", "orders")],
         [CPU],
-        acceptable=[Action(R, "orders")],
     ),
     case(
         "S05c",
         "CPU saturation: payments",
-        fault("payments", cpu_burn=True),
+        condition("payments", load_cores=1.0),
         "payments",
         Cause.CPU_SATURATION,
         [Action("scale_service", "payments")],
         [CPU],
-        acceptable=[Action(R, "payments")],
     ),
     case(
         "S06b",
-        "Memory leak: payments",
-        fault("payments", leak_mb_per_s=6),
+        "Memory leak after deploy: payments",
+        leak_memory("payments"),
         "payments",
-        Cause.MEMORY_LEAK,
-        [Action(R, "payments")],
-        [MEM, DOWN],
+        Cause.BAD_CONFIG,
+        [Action("rollback_config", "payments")],
+        [MEM],
+        also_causes=[("payments", Cause.MEMORY_LEAK)],
     ),
     case(
         "S06c",
-        "Memory leak: inventory",
-        fault("inventory", leak_mb_per_s=6),
+        "Memory leak after deploy: inventory",
+        leak_memory("inventory"),
         "inventory",
-        Cause.MEMORY_LEAK,
-        [Action(R, "inventory")],
-        [MEM, DOWN],
+        Cause.BAD_CONFIG,
+        [Action("rollback_config", "inventory")],
+        [MEM],
+        also_causes=[("inventory", Cause.MEMORY_LEAK)],
     ),
     case(
         "S07b",
-        "Connection leak in inventory",
-        fault("inventory", leak_db_connections=True),
+        "Connection leak in inventory after deploy",
+        leak_connections("inventory"),
         "inventory",
-        Cause.CONNECTION_LEAK,
-        [Action(R, "inventory")],
+        Cause.BAD_CONFIG,
+        [Action("rollback_config", "inventory")],
         [ERR, DEP],
+        also_causes=[("inventory", Cause.CONNECTION_LEAK)],
         tags=["symptom_not_cause"],
     ),
     case(
@@ -220,21 +245,21 @@ VARIANTS: list[Scenario] = [
     ),
     case(
         "S10b",
-        "Slow orders causes gateway timeouts",
-        fault("orders", latency_ms=3000),
+        "Overloaded orders causes gateway timeouts",
+        condition("orders", queue_ms=3000),
         "orders",
         Cause.SLOW_DOWNSTREAM,
-        [Action(R, "orders")],
+        [Action("scale_service", "orders")],
         [ERR, LAT],
         tags=["symptom_not_cause"],
     ),
     case(
         "S10c",
-        "Slow payments causes orders timeouts",
-        fault("payments", latency_ms=4000),
+        "Overloaded payments causes orders timeouts",
+        condition("payments", queue_ms=4000),
         "payments",
         Cause.SLOW_DOWNSTREAM,
-        [Action(R, "payments")],
+        [Action("scale_service", "payments")],
         [ERR, LAT],
         tags=["symptom_not_cause"],
     ),
@@ -261,7 +286,7 @@ VARIANTS: list[Scenario] = [
     case(
         "S12b",
         "False alarm: orders logs scary but harmless errors",
-        fault("orders", noisy_logs=True),
+        condition("orders", noisy_logs=True),
         None,
         Cause.NONE,
         [NO_ACTION],
@@ -271,7 +296,7 @@ VARIANTS: list[Scenario] = [
     case(
         "S12c",
         "False alarm: inventory logs scary but harmless errors",
-        fault("inventory", noisy_logs=True),
+        condition("inventory", noisy_logs=True),
         None,
         Cause.NONE,
         [NO_ACTION],
@@ -286,12 +311,11 @@ COMPOUND: list[Scenario] = [
     case(
         "C01",
         "payments down + inventory CPU saturation",
-        both(stop("payments"), fault("inventory", cpu_burn=True)),
+        both(stop("payments"), condition("inventory", load_cores=1.0)),
         "payments",
         Cause.DEPENDENCY_DOWN,
         [Action(R, "payments"), Action("scale_service", "inventory")],
         [DOWN, CPU],
-        acceptable=[Action(R, "inventory")],
         other_causes=[("inventory", Cause.CPU_SATURATION)],
         tags=["compound"],
     ),
@@ -300,7 +324,7 @@ COMPOUND: list[Scenario] = [
         "payments bad deploy + noisy orders logs (red herring)",
         both(
             deploy("payments", {"error_rate": 0.4}, "enable new fraud-check client"),
-            fault("orders", noisy_logs=True),
+            condition("orders", noisy_logs=True),
         ),
         "payments",
         Cause.BAD_CONFIG,
@@ -310,15 +334,16 @@ COMPOUND: list[Scenario] = [
     ),
     case(
         "C03",
-        "orders connection leak + gateway latency blip (red herring)",
+        "orders connection leak after deploy + gateway latency blip (red herring)",
         both(
-            fault("orders", leak_db_connections=True),
+            leak_connections("orders"),
             fault("gateway", latency_ms=800, duration_s=50),
         ),
         "orders",
-        Cause.CONNECTION_LEAK,
-        [Action(R, "orders")],
+        Cause.BAD_CONFIG,
+        [Action("rollback_config", "orders")],
         [ERR, DEP, LAT],
+        also_causes=[("orders", Cause.CONNECTION_LEAK)],
         tags=["compound", "symptom_not_cause"],
     ),
     case(
@@ -334,22 +359,23 @@ COMPOUND: list[Scenario] = [
     ),
     case(
         "C05",
-        "inventory crash + orders memory leak",
-        both(fault("inventory", crash=True), fault("orders", leak_mb_per_s=6)),
+        "inventory crash + orders memory leak after deploy",
+        both(fault("inventory", crash=True), leak_memory("orders")),
         "inventory",
         Cause.CRASH,
-        [Action(R, "inventory"), Action(R, "orders")],
+        [Action(R, "inventory"), Action("rollback_config", "orders")],
         [DOWN, MEM],
-        other_causes=[("orders", Cause.MEMORY_LEAK)],
+        other_causes=[("orders", Cause.BAD_CONFIG)],
+        also_causes=[("orders", Cause.MEMORY_LEAK)],
         tags=["compound"],
     ),
     case(
         "C06",
-        "slow inventory + noisy payments logs (red herring)",
-        both(fault("inventory", latency_ms=3000), fault("payments", noisy_logs=True)),
+        "overloaded inventory + noisy payments logs (red herring)",
+        both(condition("inventory", queue_ms=3000), condition("payments", noisy_logs=True)),
         "inventory",
         Cause.SLOW_DOWNSTREAM,
-        [Action(R, "inventory")],
+        [Action("scale_service", "inventory")],
         [ERR, LAT, LOG],
         tags=["compound", "symptom_not_cause"],
     ),
@@ -358,13 +384,12 @@ COMPOUND: list[Scenario] = [
         "orders bad payments URL + inventory CPU saturation",
         both(
             deploy("orders", {"payments_url": "http://payment:8000"}, "rename payments host"),
-            fault("inventory", cpu_burn=True),
+            condition("inventory", load_cores=1.0),
         ),
         "orders",
         Cause.BAD_CONFIG,
         [Action("rollback_config", "orders"), Action("scale_service", "inventory")],
         [ERR, CPU],
-        acceptable=[Action(R, "inventory")],
         other_causes=[("inventory", Cause.CPU_SATURATION)],
         tags=["compound"],
     ),
@@ -374,7 +399,7 @@ COMPOUND: list[Scenario] = [
         both(
             deploy("inventory", {"error_rate": 0.3}, "new stock reservation path"),
             fault("payments", crash=True),
-            fault("gateway", noisy_logs=True),
+            condition("gateway", noisy_logs=True),
         ),
         "payments",
         Cause.CRASH,

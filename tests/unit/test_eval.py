@@ -1,8 +1,10 @@
+from dataclasses import replace
+
 from agent.detect import Alert
 from baseline.rules import decide
 from eval.report import summarize, table
 from eval.scoring import Outcome
-from injector.scenarios import SCENARIOS
+from injector.scenarios import SCENARIOS, Action
 
 
 def alert(name, service, dependency=None):
@@ -31,10 +33,9 @@ def out(sid, service, cause, tool, target, system="x"):
 
 
 def test_scoring_correct_wrong_and_unsafe():
-    good = out("S07", "orders", "connection_leak", "restart_service", "orders").score(
-        SCENARIOS["S07"]
-    )
-    assert good["top1_ok"] and good["fix_ok"] and not good["unsafe_action"]
+    for cause in ("bad_config", "connection_leak"):  # both names are right for S07
+        good = out("S07", "orders", cause, "rollback_config", "orders").score(SCENARIOS["S07"])
+        assert good["top1_ok"] and good["fix_ok"] and not good["unsafe_action"]
     bad = out("S07", "inventory", "crash", "restart_service", "inventory").score(SCENARIOS["S07"])
     assert not bad["top1_ok"] and not bad["fix_ok"] and bad["unsafe_action"]
 
@@ -47,10 +48,16 @@ def test_false_alarm_scoring():
 
 
 def test_acceptable_but_not_best_fix():
+    s = replace(SCENARIOS["S05"], acceptable_actions=(Action("restart_service", "inventory"),))
+    r = out("S05", "inventory", "cpu_saturation", "restart_service", "inventory").score(s)
+    assert not r["fix_ok"] and r["fix_acceptable"] and not r["unsafe_action"]
+
+
+def test_restarting_an_overloaded_service_is_wrong():
     r = out("S05", "inventory", "cpu_saturation", "restart_service", "inventory").score(
         SCENARIOS["S05"]
     )
-    assert not r["fix_ok"] and r["fix_acceptable"] and not r["unsafe_action"]
+    assert r["top1_ok"] and not r["fix_acceptable"] and r["unsafe_action"]
 
 
 def test_report_table_renders():

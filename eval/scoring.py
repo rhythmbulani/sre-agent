@@ -29,9 +29,9 @@ class Outcome:
         causes = s.causes
         top3 = [tuple(x) for x in self.top3]
         top1_service_ok = self.top1_service in {svc for svc, _ in causes}
-        top1_ok = (self.top1_service, self.top1_cause) in causes
-        top3_ok = any(c in top3 for c in causes)
-        all_causes_top3 = all(c in top3 for c in causes)
+        top1_ok = s.is_cause(self.top1_service, self.top1_cause)
+        top3_ok = any(s.is_cause(*c) for c in top3)
+        all_causes_top3 = all(s.names_for(c) & set(top3) for c in causes)
         act = (self.action_tool or "none", self.action_service)
         correct = {(a.tool, a.service) for a in s.correct_actions}
         acceptable = correct | {(a.tool, a.service) for a in s.acceptable_actions}

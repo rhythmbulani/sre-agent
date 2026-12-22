@@ -5,7 +5,8 @@ import time
 import pytest
 from pydantic import ValidationError
 
-from common.faults import FaultSpec, FaultState
+from common.config import DEFAULTS
+from common.faults import FaultSpec, FaultState, conditions
 
 
 def test_no_faults_by_default():
@@ -63,3 +64,49 @@ def test_log_line_is_written_once(caplog):
 def test_invalid_fault_specs_are_rejected(bad):
     with pytest.raises(ValidationError):
         FaultSpec(**bad)
+
+
+# ---- conditions: what comes back after a restart ------------------------------
+
+
+def test_a_healthy_config_has_no_conditions():
+    for service, config in DEFAULTS.items():
+        assert conditions(config, {}) == FaultSpec(), service
+
+
+def test_bad_deploys_and_load_become_faults():
+    assert conditions({"cache_max_items": 0}, {}).leak_mb_per_s > 0
+    assert conditions({"db_close_idle": False}, {}).leak_db_connections
+    both = conditions({"cache_max_items": 0}, {"queue_ms": 3000})
+    assert both.queue_ms == 3000 and both.leak_max_mb > 0
+
+
+def test_a_second_replica_drains_the_queue():
+    f = FaultState()
+    f.set(FaultSpec(queue_ms=3000))
+    assert f.queue_s() == pytest.approx(3.0)
+    f.replicas = 2
+    assert f.queue_s() < 0.2
+
+
+def test_the_cache_leak_stops_before_an_oom_kill_and_is_freed_on_clear():
+    f = FaultState()
+    f.set(FaultSpec(leak_mb_per_s=10, leak_max_mb=2))
+    time.sleep(0.6)
+    assert len(f._leaked) == 2  # 1 MB per step
+    f.clear()
+    assert f._leaked == []
+
+
+def test_a_connection_leak_that_starts_before_the_service_is_ready_still_leaks():
+    # After a restart the bad config is read before the service attaches its DB hook.
+    state = FaultState()
+    state.set(FaultSpec(leak_db_connections=True))
+    time.sleep(0.05)
+    state.open_db_connection = object
+    deadline = time.monotonic() + 2
+    while not state._leaked_conns and time.monotonic() < deadline:
+        time.sleep(0.02)
+    leaked = bool(state._leaked_conns)
+    state.clear()
+    assert leaked

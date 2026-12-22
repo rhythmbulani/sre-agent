@@ -71,3 +71,13 @@ def test_live_config_keeps_last_good_value_if_file_is_broken(store, tmp_path):
 def test_config_files_are_world_readable(store, tmp_path):
     store.deploy("orders", {"extra_latency_ms": 1}, reason="r", author="ci")
     assert (tmp_path / "orders.json").stat().st_mode & 0o044 == 0o044
+
+
+def test_conditions_are_not_config(store):
+    store.set_condition("inventory", {"queue_ms": 3000})
+    assert store.condition("inventory") == {"queue_ms": 3000}
+    assert store.changes() == [] and store.read("inventory") == DEFAULTS["inventory"]
+    with pytest.raises(LookupError):  # so a rollback can't remove load
+        store.rollback("inventory", reason="x", author="agent")
+    store.reset()
+    assert store.condition("inventory") == {}

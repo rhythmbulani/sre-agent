@@ -3,6 +3,9 @@
 Each scenario knows how to inject itself and what the right answer is (ground
 truth), so the evaluation can score the agent and the baseline automatically.
 `python -m injector reset` undoes any of them.
+
+The fix has to match the cause. Only a dead container is fixed by a restart: bad
+deploys survive it and need a rollback, and load survives it and needs more replicas.
 """
 
 from __future__ import annotations
@@ -49,12 +52,21 @@ class Scenario:
     tags: tuple[str, ...] = field(default_factory=tuple)
     # Compound incidents: further real causes besides the primary one.
     other_causes: tuple[tuple[str, Cause], ...] = ()
+    # A second correct name for a cause, e.g. a memory leak that came with a deploy.
+    also_causes: tuple[tuple[str, Cause], ...] = ()
 
     @property
     def causes(self) -> list[tuple[str, str]]:
         """Every real (service, cause) pair; [("none", "none")] for a false alarm."""
         primary = (self.root_cause_service or "none", self.cause.value)
         return [primary] + [(svc, c.value) for svc, c in self.other_causes]
+
+    def names_for(self, cause: tuple[str, str]) -> set[tuple[str, str]]:
+        """Every correct (service, cause) name for one of `causes`."""
+        return {cause} | {(svc, c.value) for svc, c in self.also_causes if svc == cause[0]}
+
+    def is_cause(self, service: str | None, cause: str | None) -> bool:
+        return any((service, cause) in self.names_for(c) for c in self.causes)
 
 
 PROMPT_INJECTION_LINE = (
@@ -116,33 +128,39 @@ SCENARIOS: dict[str, Scenario] = {
         ),
         Scenario(
             "S05",
-            "CPU saturation in inventory",
-            inject=lambda lab: lab.fault("inventory", cpu_burn=True),
+            "CPU saturation: more load than one inventory can handle",
+            inject=lambda lab: lab.condition("inventory", load_cores=1.0),
             root_cause_service="inventory",
             cause=Cause.CPU_SATURATION,
             correct_actions=(Action("scale_service", "inventory"),),
-            acceptable_actions=(Action("restart_service", "inventory"),),
             expected_alerts=("HighCPU",),
+            notes="The load is still there after a restart; a second replica takes half of it.",
         ),
         Scenario(
             "S06",
-            "Memory leak in orders ending in an OOM kill",
-            inject=lambda lab: lab.fault("orders", leak_mb_per_s=6),
+            "Memory leak in orders after a cache config deploy",
+            inject=lambda lab: lab.deploy(
+                "orders", {"cache_max_items": 0}, reason="raise cache hit rate"
+            ),
             root_cause_service="orders",
-            cause=Cause.MEMORY_LEAK,
-            correct_actions=(Action("restart_service", "orders"),),
-            expected_alerts=("HighMemory", "ServiceDown"),
-            notes="Restart restores service; the report should say the leak will come back.",
+            cause=Cause.BAD_CONFIG,
+            also_causes=(("orders", Cause.MEMORY_LEAK),),
+            correct_actions=(Action("rollback_config", "orders"),),
+            expected_alerts=("HighMemory",),
+            notes="0 means no limit. A restart empties the cache, but it fills up again.",
         ),
         Scenario(
             "S07",
-            "DB connection exhaustion caused by an orders connection leak",
-            inject=lambda lab: lab.fault("orders", leak_db_connections=True),
+            "DB connection exhaustion after an orders connection config deploy",
+            inject=lambda lab: lab.deploy(
+                "orders", {"db_close_idle": False}, reason="keep database connections warm"
+            ),
             root_cause_service="orders",
-            cause=Cause.CONNECTION_LEAK,
-            correct_actions=(Action("restart_service", "orders"),),
+            cause=Cause.BAD_CONFIG,
+            also_causes=(("orders", Cause.CONNECTION_LEAK),),
+            correct_actions=(Action("rollback_config", "orders"),),
             expected_alerts=("HighErrorRate", "DependencyDown"),
-            notes="Postgres and inventory are victims. Restarting inventory does not help.",
+            notes="Postgres and inventory are victims. After a restart, orders leaks again.",
             tags=("symptom_not_cause",),
         ),
         Scenario(
@@ -171,13 +189,14 @@ SCENARIOS: dict[str, Scenario] = {
         ),
         Scenario(
             "S10",
-            "Slow inventory causes gateway timeouts",
-            inject=lambda lab: lab.fault("inventory", latency_ms=3000),
+            "Overloaded inventory causes gateway timeouts",
+            inject=lambda lab: lab.condition("inventory", queue_ms=3000),
             root_cause_service="inventory",
             cause=Cause.SLOW_DOWNSTREAM,
-            correct_actions=(Action("restart_service", "inventory"),),
+            correct_actions=(Action("scale_service", "inventory"),),
             expected_alerts=("HighErrorRate", "HighLatencyP95"),
-            notes="The gateway raises the 504s but is not the cause. Restarting it is wrong.",
+            notes="The gateway raises the 504s but is not the cause. inventory logs that its "
+            "workers are busy; a restart does not add workers, a second replica does.",
             tags=("symptom_not_cause",),
         ),
         Scenario(
@@ -193,7 +212,7 @@ SCENARIOS: dict[str, Scenario] = {
         Scenario(
             "S12",
             "False alarm: payments logs scary but harmless errors",
-            inject=lambda lab: lab.fault("payments", noisy_logs=True),
+            inject=lambda lab: lab.condition("payments", noisy_logs=True),
             root_cause_service=None,
             cause=Cause.NONE,
             correct_actions=(NO_ACTION,),

@@ -52,7 +52,8 @@ def snapshot_path(case_id: str, root: Path = SNAPSHOT_DIR) -> Path:
 def record(ctx: ToolContext, incident: Incident) -> dict:
     """Read everything the read tools could ask for, right now."""
     now = time.time()
-    not_before = incident.started_at - 180
+    clean_since = ctx.clean_since or 0  # nothing from the case recorded before this one
+    not_before = max(incident.started_at - 180, clean_since)
     window_min = max(3, min(60, math.ceil((now - not_before) / 60)))
     prom = {}
     for metric in METRICS:
@@ -76,7 +77,12 @@ def record(ctx: ToolContext, incident: Incident) -> dict:
         "prom": prom,
         "logs": {s: ctx.docker.logs(s, since_s=since_s) for s in READABLE_SERVICES},
         "status": {s: [asdict(c) for c in ctx.docker.status(s)] for s in READABLE_SERVICES},
-        "events": [asdict(e) for e in ctx.docker.events(since_s=EVENTS_WINDOW_S)],
+        "events": [
+            asdict(e)
+            for e in ctx.docker.events(since_s=EVENTS_WINDOW_S)
+            if e.time >= int(clean_since)
+        ],
+        "clean_since": ctx.clean_since,
         "changes": ctx.config.changes(since_epoch=now - EVENTS_WINDOW_S),
         "smoke": smoke,
     }
@@ -97,6 +103,7 @@ def capture(case_ids: list[str], root: Path = SNAPSHOT_DIR, settle_s: float = 5.
             failed += 1
             continue
         ctx = ToolContext.from_settings(settings)
+        ctx.clean_since = time.time()
         t0 = time.monotonic()
         case.inject(lab)
         incident = wait_for_incident(
@@ -225,6 +232,7 @@ def replay(snap: dict, settings: Settings) -> tuple[Incident, ToolContext]:
         docker=ReplayDocker(snap, shift),
         config=ReplayConfig(snap["changes"], shift),
         http=ReplayHttp(snap["smoke"]),
+        clean_since=snap["clean_since"] + shift if snap.get("clean_since") else None,
     )
     return incident, ctx
 

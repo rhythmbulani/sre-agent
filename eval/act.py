@@ -61,6 +61,7 @@ def run_case(sid: str, system: str, lab: Lab, settings: Settings) -> dict | None
     # Each case is an independent incident: start with no cooldowns from the last one.
     shutil.rmtree(settings.runs_dir / "policy", ignore_errors=True)
     ctx = ToolContext.from_settings(settings)
+    ctx.clean_since = time.time()  # the previous case is not evidence for this one
     t0 = time.monotonic()
     s.inject(lab)
     incident = wait_for_incident(ctx.prom, timeout_s=240, poll_s=2, only=set(s.expected_alerts))

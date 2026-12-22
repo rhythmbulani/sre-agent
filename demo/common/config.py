@@ -4,7 +4,12 @@ Layout under the config root (mounted into every container at /config):
 
     <service>.json          current config for a service
     history/<service>.jsonl previous versions, newest last (used by rollback)
+    conditions/<service>.json  outside pressure on a service, e.g. heavy load (see below)
     changes.jsonl           change log: every deploy and rollback, with time and reason
+
+Conditions are not config: nobody deployed them, so they are not in the change log
+and a rollback does not touch them. They are shared by all replicas of a service and
+survive a restart, like real traffic does.
 
 Services only read. The failure injector "deploys" bad config with deploy(), and
 the agent's rollback_config tool calls rollback(). Writes go to a temp file and
@@ -33,15 +38,20 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "orders": {
         "payments_url": "http://payments:8000",
+        "cache_max_items": 10_000,
+        "db_close_idle": True,
         "extra_latency_ms": 0,
         "error_rate": 0.0,
     },
     "payments": {
+        "cache_max_items": 10_000,
         "extra_latency_ms": 0,
         "error_rate": 0.0,
     },
     "inventory": {
         "cache_ttl_s": 30,
+        "cache_max_items": 10_000,
+        "db_close_idle": True,
         "extra_latency_ms": 0,
         "error_rate": 0.0,
     },
@@ -84,6 +94,11 @@ class ConfigStore:
             out = [c for c in out if c["epoch"] >= since_epoch]
         return out
 
+    def condition(self, service: str) -> dict[str, Any]:
+        """Outside pressure on a service right now, as FaultSpec fields. Usually empty."""
+        path = self.root / "conditions" / f"{service}.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
     # ---- writing -------------------------------------------------------
     def deploy(self, service: str, patch: dict[str, Any], reason: str, author: str) -> dict:
         """Apply a config change, keeping the old version for rollback."""
@@ -113,7 +128,17 @@ class ConfigStore:
         for service in SERVICES:
             _atomic_write(self.root / f"{service}.json", json.dumps(DEFAULTS[service], indent=2))
             (self.root / "history" / f"{service}.jsonl").unlink(missing_ok=True)
+            # Emptied, not deleted: Windows can't delete a file a container has open.
+            if (self.root / "conditions" / f"{service}.json").exists():
+                self.set_condition(service, {})
         (self.root / "changes.jsonl").unlink(missing_ok=True)
+
+    def set_condition(self, service: str, spec: dict[str, Any]) -> None:
+        if service not in SERVICES:
+            raise ValueError(f"unknown service {service!r}")
+        path = self.root / "conditions" / f"{service}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(path, json.dumps(spec))
 
     def _log_change(self, service, kind, old, new, reason, author) -> dict:
         diff = {k: {"from": old.get(k), "to": new.get(k)} for k in new if old.get(k) != new.get(k)}

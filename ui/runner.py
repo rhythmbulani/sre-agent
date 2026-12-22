@@ -59,7 +59,7 @@ def score(scenario: Scenario, res: ResponseResult) -> dict | None:
     top, act = d.hypotheses[0], d.proposed_action
     good = {(a.tool, a.service) for a in scenario.correct_actions + scenario.acceptable_actions}
     return {
-        "cause_ok": (top.service, top.cause.value) in scenario.causes,
+        "cause_ok": scenario.is_cause(top.service, top.cause.value),
         "fix_ok": (act.tool, act.service) in good,
         "causes": [f"{svc} / {cause}" for svc, cause in scenario.causes],
         "fixes": [f"{a.tool} {a.service or ''}".strip() for a in scenario.correct_actions],

@@ -7,6 +7,9 @@ scenario because Prometheus alert rules have `for:` windows.
 
 import pytest
 
+from agent.settings import Settings
+from agent.tools import ToolContext, parse_call
+from agent.verify import Verifier
 from injector.lab import SERVICE_URLS, Lab
 from injector.scenarios import SCENARIOS
 
@@ -52,17 +55,34 @@ def test_scenario_fires_expected_alert_and_resets_clean(lab, sid):
     print(f"\n{sid} firing: {[(a['alertname'], a.get('service')) for a in alerts]}")
     assert fired, f"{sid}: none of {scenario.expected_alerts} fired; firing={alerts}"
 
-    if sid in ("S01", "S06"):
-        state = lab.container("orders").attrs["State"]
-        if sid == "S06":
-            lab.wait_for(lambda: lab.container("orders").status == "exited", timeout_s=90)
-            state = lab.container("orders").attrs["State"]
-            assert state["OOMKilled"], f"expected an OOM kill, got {state}"
-        else:
-            assert state["Status"] == "exited"
+    if sid == "S01":
+        assert lab.container("orders").attrs["State"]["Status"] == "exited"
     if sid == "S02":
         assert lab.container("payments").status == "exited"
     if sid == "S09":
         assert lab.container("redis").status == "exited"
 
     assert lab.reset(wait=True), f"{sid}: stack did not return to clean after reset"
+
+
+@pytest.mark.parametrize("sid", ["S03", "S05", "S06", "S07", "S10"])
+def test_a_restart_does_not_fix_it_but_the_right_fix_does(lab, sid):
+    scenario = SCENARIOS[sid]
+    fix = scenario.correct_actions[0]
+    assert lab.reset(wait=True)
+    scenario.inject(lab)
+    assert lab.wait_for(lambda: _firing(lab, scenario), timeout_s=ALERT_TIMEOUT_S)
+    settings = Settings.from_env()
+
+    def act(tool_name, timeout_s=settings.verify_timeout_s, **args):
+        ctx = ToolContext.from_settings(settings.model_copy(update={"verify_timeout_s": timeout_s}))
+        tool, parsed = parse_call(tool_name, {"service": fix.service, **args})
+        out = tool(parsed, ctx)
+        result = Verifier(ctx).verify(fix.service)
+        print(f"\n{sid} {tool_name}: {out.summary} -> {result.line()}")
+        return result
+
+    assert not act("restart_service", timeout_s=100, reason="live test").recovered
+    extra = {"replicas": 2} if fix.tool == "scale_service" else {}
+    assert act(fix.tool, reason="live test", **extra).recovered
+    assert lab.reset(wait=True)

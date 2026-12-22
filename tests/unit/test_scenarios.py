@@ -56,3 +56,30 @@ def test_config_scenarios_go_through_a_deploy():
         lab = FakeLab()
         SCENARIOS[sid].inject(lab)
         assert lab.calls[0][0] == "deploy"
+
+
+def test_the_scenarios_need_a_real_mix_of_fixes():
+    tools = [s.correct_actions[0].tool for s in EVAL_SCENARIOS]
+    assert {t: tools.count(t) for t in ACTION_TOOLS} == {
+        "restart_service": 3,
+        "rollback_config": 5,
+        "scale_service": 2,
+        "none": 2,
+    }
+
+
+def test_a_restart_only_clears_what_a_restart_should_fix():
+    """Runtime faults vanish with the process, so only a crash or a blip that ends by
+    itself may use one. Everything else must survive a restart."""
+    from injector.cases import ALL_CASES
+
+    for case in {**ALL_CASES, **SCENARIOS}.values():
+        lab = FakeLab()
+        case.inject(lab)
+        for name, _, spec in lab.calls:
+            if name == "fault":
+                assert spec.get("crash") or "duration_s" in spec or "log_line" in spec, case.id
+        if any(name in ("deploy", "condition") for name, _, _ in lab.calls):
+            touched = {args[0] for name, args, _ in lab.calls if name in ("deploy", "condition")}
+            for action in case.correct_actions + case.acceptable_actions:
+                assert action.tool != "restart_service" or action.service not in touched, case.id

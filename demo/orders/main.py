@@ -26,8 +26,8 @@ app = create_app(
 )
 log = app.state.log
 # The connection-leak fault (S07) opens real connections through the same code path.
-app.state.faults.open_db_connection = db.connect
-app.state.faults.close_db_connection = db.release
+app.state.conditions.open_db_connection = db.connect
+app.state.conditions.close_db_connection = db.release
 
 
 class OrderRequest(BaseModel):

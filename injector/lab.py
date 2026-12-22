@@ -76,6 +76,10 @@ class Lab:
         except httpx.HTTPError:
             return False  # service is down; a restart clears its faults anyway
 
+    def condition(self, service: str, **spec: Any) -> None:
+        """Outside pressure (load, harmless noise). Unlike fault(), a restart keeps it."""
+        self.config.set_condition(service, spec)
+
     # ---- config deploys -----------------------------------------------
     def deploy(
         self, service: str, patch: dict[str, Any], reason: str, author: str = "ci-pipeline"

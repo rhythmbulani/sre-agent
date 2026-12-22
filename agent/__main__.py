@@ -151,10 +151,9 @@ def cmd_scenario(settings: Settings, sid: str, keep: bool, act=False, approve_al
     if result.diagnosis:
         top = result.diagnosis.hypotheses[0]
         expected = scenario.root_cause_service or "none"
-        ok = top.service == expected and top.cause.value == scenario.cause.value
+        ok = scenario.is_cause(top.service, top.cause.value)
         in_top3 = any(
-            h.service == expected and h.cause.value == scenario.cause.value
-            for h in result.diagnosis.hypotheses
+            scenario.is_cause(h.service, h.cause.value) for h in result.diagnosis.hypotheses
         )
         print(
             f"ground truth: {expected} / {scenario.cause.value} -> top-1 "

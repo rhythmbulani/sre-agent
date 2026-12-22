@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
 from common.config import LiveConfig
-from common.faults import FaultSpec, FaultState
+from common.faults import FaultSpec, FaultState, conditions, count_replicas
 from common.jsonlog import setup_logging
 
 REQUESTS = Counter("http_requests_total", "HTTP requests", ["route", "method", "status"])
@@ -74,6 +74,7 @@ def create_app(
     app.state.service = service
     app.state.log = log
     app.state.faults = FaultState()
+    app.state.conditions = FaultState()  # follows config and load; back after a restart
     app.state.config = LiveConfig(service, config_root or os.environ.get("CONFIG_DIR", "/config"))
     app.state.dep_status = {}
     deps = dependencies or {}
@@ -96,6 +97,21 @@ def create_app(
             check_dependencies()
             time.sleep(check_interval_s)
 
+    def conditions_loop() -> None:
+        store = app.state.config.store
+        while True:
+            try:
+                wanted = conditions(store.read(service), store.condition(service))
+            except (OSError, ValueError):
+                wanted = app.state.conditions.spec  # file is mid-write: keep what we have
+            if wanted != app.state.conditions.spec:
+                app.state.conditions.clear()
+                app.state.conditions.set(wanted)
+            app.state.conditions.replicas = count_replicas(service)
+            time.sleep(1.0)
+
+    if start_background:
+        threading.Thread(target=conditions_loop, daemon=True).start()
     if start_background and deps:
         threading.Thread(target=checker_loop, daemon=True).start()
 
@@ -109,6 +125,10 @@ def create_app(
         cfg = app.state.config.get()
         faults: FaultState = app.state.faults
         delay = faults.extra_latency_s(int(cfg.get("extra_latency_ms", 0)))
+        queued = app.state.conditions.queue_s()
+        if queued >= 0.5:
+            log.warning(f"all workers busy, request waited {queued * 1000:.0f}ms in the queue")
+        delay += queued
         if delay:
             await request.body()  # read (and cache) the body so only a disconnect is left
             await asyncio.sleep(delay)
