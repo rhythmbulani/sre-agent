@@ -10,7 +10,7 @@ import argparse
 import sys
 import time
 
-from injector.lab import Lab
+from injector.lab import PROMETHEUS_URL, Lab
 from injector.scenarios import SCENARIOS
 
 
@@ -29,7 +29,7 @@ def cmd_run(lab: Lab, args) -> int:
     print(f"injecting {scenario.id}: {scenario.title}")
     scenario.inject(lab)
     if not args.wait:
-        print("injected. Watch http://localhost:9090/alerts or run: python -m injector status")
+        print(f"injected. Watch {PROMETHEUS_URL}/alerts or run: python -m injector status")
         return 0
     print(f"waiting up to {args.timeout}s for one of: {', '.join(scenario.expected_alerts)}")
     start = time.monotonic()

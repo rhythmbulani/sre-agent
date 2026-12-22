@@ -25,7 +25,7 @@ services:
   gateway:
     <<: *app
     environment: { <<: *app-env, SERVICE: gateway }
-    ports: ["8000:8000"]
+    ports: ["${SRE_DEMO_GATEWAY_PORT:-18000}:8000"]  # host port: see demo/common/ports.py
     depends_on:
       orders: { condition: service_healthy }
       inventory: { condition: service_healthy }
@@ -33,7 +33,7 @@ services:
   orders:
     <<: *app
     environment: { <<: *app-env, SERVICE: orders }
-    ports: ["8001:8000"]
+    ports: ["${SRE_DEMO_ORDERS_PORT:-18001}:8000"]  # host port: see demo/common/ports.py
     depends_on:
       postgres: { condition: service_healthy }
       payments: { condition: service_healthy }
@@ -42,12 +42,12 @@ services:
     <<: *app
     build: ./demo
     environment: { <<: *app-env, SERVICE: payments }
-    ports: ["8002:8000"]
+    ports: ["${SRE_DEMO_PAYMENTS_PORT:-18002}:8000"]  # host port: see demo/common/ports.py
 
   inventory:
     <<: *app
     environment: { <<: *app-env, SERVICE: inventory }
-    ports: ["8003:8000"]
+    ports: ["${SRE_DEMO_INVENTORY_PORT:-18003}:8000"]  # host port: see demo/common/ports.py
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -95,7 +95,7 @@ services:
     volumes:
       - ./demo/prometheus:/etc/prometheus:ro
       - ./runs/prom-targets:/prom-targets:ro   # extra replicas written by scale_service
-    ports: ["9090:9090"]
+    ports: ["${SRE_DEMO_PROMETHEUS_PORT:-19090}:9090"]  # host port: see demo/common/ports.py
 
   grafana:
     image: grafana/grafana:11.4.0
@@ -106,5 +106,5 @@ services:
     volumes:
       - ./demo/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./demo/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports: ["3000:3000"]
+    ports: ["${SRE_DEMO_GRAFANA_PORT:-13000}:3000"]  # host port: see demo/common/ports.py
     depends_on: [prometheus]

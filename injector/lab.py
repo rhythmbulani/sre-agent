@@ -15,17 +15,13 @@ import docker
 import httpx
 
 from common.config import SERVICES, ConfigStore
+from common.ports import host_url
 
 PROJECT = "sre-demo"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_ROOT = Path(os.environ.get("SRE_DEMO_CONFIG", REPO_ROOT / "runs" / "config"))
-SERVICE_URLS = {
-    "gateway": "http://localhost:8000",
-    "orders": "http://localhost:8001",
-    "payments": "http://localhost:8002",
-    "inventory": "http://localhost:8003",
-}
-PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
+SERVICE_URLS = {s: host_url(s) for s in ("gateway", "orders", "payments", "inventory")}
+PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", host_url("prometheus"))
 EXTRA_REPLICA_LABEL = "sre-demo.extra-replica"
 PROM_TARGETS_DIR = REPO_ROOT / "runs" / "prom-targets"
 

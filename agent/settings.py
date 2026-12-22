@@ -7,13 +7,15 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from common.ports import host_url  # demo/ is on the path (agent/__init__.py)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseModel):
     # Where things are (host-side addresses from docker-compose.yml)
-    prometheus_url: str = "http://localhost:9090"
-    gateway_url: str = "http://localhost:8000"
+    prometheus_url: str = host_url("prometheus")
+    gateway_url: str = host_url("gateway")
     compose_project: str = "sre-demo"
     config_root: Path = REPO_ROOT / "runs" / "config"
     prom_targets_dir: Path = REPO_ROOT / "runs" / "prom-targets"

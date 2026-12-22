@@ -78,9 +78,15 @@ python -m injector reset
 
 | What | Where |
 |---|---|
-| Gateway API | http://localhost:8000/products |
-| Prometheus alerts | http://localhost:9090/alerts |
-| Grafana dashboard | http://localhost:3000 (anonymous view, "SRE demo" folder) |
+| Gateway API | http://localhost:18000/products |
+| Prometheus alerts | http://localhost:19090/alerts |
+| Grafana dashboard | http://localhost:13000 (anonymous view, "SRE demo" folder) |
+
+Host ports default to 18000-18003 (gateway, orders, payments, inventory), 19090
+(Prometheus) and 13000 (Grafana), away from common development ports. If one is
+taken, set `SRE_DEMO_<NAME>_PORT` (for example `SRE_DEMO_GRAFANA_PORT=23000`)
+in the shell before both `docker compose up` and the Python commands; the
+stack, injector and agent all read the same variables (`demo/common/ports.py`).
 
 ## Failure scenarios
 
