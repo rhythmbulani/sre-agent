@@ -55,6 +55,7 @@ def ctx(tmp_path):
     c = make_ctx(tmp_path, docker=docker)
     c.settings.kill_file = tmp_path / "runs" / "KILL"
     c.settings.verify_poll_s = 1
+    c.settings.verify_passes = 2
     c.settings.verify_timeout_s = 30
     return c
 

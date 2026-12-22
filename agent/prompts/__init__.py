@@ -44,7 +44,7 @@ CAUSES (pick one per hypothesis)
 - dependency_down: a service's container is stopped or unreachable; callers see connection errors.
   The suspect is the stopped/unreachable service.
 - bad_config: problems began right after a config deploy (see get_recent_changes). The suspect
-  is the service whose config was changed.
+  is the service whose config was changed. This includes a leak or slowness that began with it.
 - cpu_saturation: one service uses ~1 CPU core or more and its latency rose; no recent deploy.
 - memory_leak: a service's memory keeps rising, or it was OOMKilled (exit code 137).
 - connection_leak: postgres refuses connections ("too many clients"). The suspect is the service
@@ -55,9 +55,14 @@ CAUSES (pick one per hypothesis)
   log lines while error rate and latency are normal. Use service "none".
 
 FIXES (proposed_action)
-- crash, dependency_down, memory_leak, connection_leak, slow_downstream -> restart_service on the
-  suspect service.
-- bad_config -> rollback_config on the service whose config was deployed.
+First check get_recent_changes. A restart keeps the config and the load as they are, so it only
+helps when a process is dead or stuck.
+- the suspect service had a config deploy before the problem -> rollback_config on it, whatever
+  the symptom is (errors, latency, rising memory, too many connections).
+- crash, dependency_down -> restart_service on the stopped service.
+- memory_leak, connection_leak without a deploy -> restart_service on the suspect.
+- slow_downstream -> scale_service on the slow service with replicas 2 if its logs say workers are
+  busy or requests queue; otherwise restart_service on it.
 - cpu_saturation -> scale_service on the suspect with replicas 2.
 - none -> tool "none" (do nothing). Doing nothing is correct when nothing is broken.
 """

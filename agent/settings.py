@@ -41,7 +41,9 @@ class Settings(BaseModel):
     lock_stale_s: float = 900.0  # an action lock older than this is from a dead process
     verify_timeout_s: float = 180.0  # how long recovery may take before escalating
     verify_poll_s: float = 5.0
-    verify_passes: int = 2  # consecutive healthy checks needed to call it recovered
+    # Consecutive healthy checks (35 s) before calling it recovered. A restart clears a
+    # leak for a few seconds, so two quick checks would mistake that for a fix.
+    verify_passes: int = 8
 
     # Limits on what tools return to the model
     max_tool_tokens: int = 300

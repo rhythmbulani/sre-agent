@@ -16,7 +16,8 @@ class RestartService(Tool):
     name = "restart_service"
     description = (
         "Restart every container of a service. Clears in-memory problems (crash, "
-        "leaks, stuck threads). Does NOT fix bad config: it re-reads the same config."
+        "leaks, stuck threads). Does NOT fix bad config: it re-reads the same config. "
+        "Does NOT add capacity."
     )
     risk = Risk.LOW
 
@@ -46,7 +47,7 @@ class ScaleService(Tool):
     name = "scale_service"
     description = (
         f"Set how many copies of a service run (1 to {MAX_REPLICAS}). Helps when one "
-        "copy is overloaded (e.g. CPU saturated)."
+        "copy is overloaded (CPU saturated, or all workers busy)."
     )
     risk = Risk.MEDIUM
 
