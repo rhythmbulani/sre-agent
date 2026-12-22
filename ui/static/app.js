@@ -110,7 +110,6 @@
       rps !== null && `${rps.toFixed(1)} req/s`,
       cpu !== null && `CPU ${pct(cpu)}`,
       mem !== null && `memory ${Math.round(mem / 1e6)} MB`,
-      s.containers.length > 1 && `${s.containers.length} copies`,
     ].filter(Boolean);
     card.append(el("p", { className: "facts", textContent: facts.join(" · ") || "no metrics" }));
     if (s.copies.length) card.append(copiesTable(s));
