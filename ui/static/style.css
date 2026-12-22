@@ -26,6 +26,8 @@ nav select { color: #17181b; background: #fff; border: 0; }
 main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 60px; }
 .head { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; justify-content: space-between; }
 .head p { margin: 0 0 10px; }
+.head .reset { margin-bottom: 10px; }
+#outcome .reset { margin-top: 10px; }
 .muted { color: var(--muted); }
 .error { color: var(--bad-ink); }
 .error:empty { display: none; }
@@ -88,6 +90,7 @@ summary { cursor: pointer; padding: 8px 4px; }
 #summary h3 { font-size: 18px; }
 #summary dt { font-weight: 600; margin-top: 10px; }
 #summary dd { margin: 2px 0 0; max-width: 75ch; overflow-wrap: anywhere; }
+#outcome .still { font-weight: 600; }
 #outcome h3 { font-size: 18px; }
 #outcome p, #approval p { margin: 4px 0; }
 code { font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }

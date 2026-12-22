@@ -267,6 +267,10 @@
     $("approval-left").textContent = `${req.risk[0].toUpperCase()}${req.risk.slice(1)} risk. Rejected automatically in ${mmss(req.seconds_left)} if nobody answers.`;
   }
 
+  // One node, kept across redraws so a click is never lost to a refresh.
+  let outcomeReset = null;
+  const resetButton = () => (outcomeReset ??= el("button", { type: "button", className: "primary reset", textContent: "Reset services to normal", onclick: reset }));
+
   const OUTCOMES = {
     recovered: ["good", "Fixed, and recovery is verified"],
     no_action: ["warn", "The agent decided no fix was needed"],
@@ -295,6 +299,11 @@
     }
     $("outcome").className = cls;
     $("outcome").replaceChildren(el("h3", { className: `status ${cls}`, textContent: title }), ...lines.map((t) => el("p", { textContent: t })));
+    if (!run.past && run.kind !== "reset" && status !== "recovered") {
+      $("outcome").append(
+        el("p", { className: "still", textContent: "The issue may still be active. The next injection resets the services first, or you can do it now." }),
+        resetButton());
+    }
   }
 
   function renderSummary(run) {
@@ -359,7 +368,10 @@
   async function refreshRun() {
     const { run } = await api("/api/run");
     const running = Boolean(run && !run.ended_at);
-    for (const id of ["go", "respond", "reset"]) $(id).disabled = running;
+    for (const b of [$("go"), $("respond"), ...document.querySelectorAll(".reset")]) {
+      b.disabled = running;
+      b.title = running ? "Available when the current run has finished" : "";
+    }
     if (run?.approval) past = null; // never hide a waiting approval
     renderApproval(run?.approval);
     $("live").hidden = !past;
@@ -390,7 +402,8 @@
     act("/api/run", () => ({ scenario: new FormData(e.target).get("scenario"), model: $("model").value }))();
   };
   $("respond").onclick = act("/api/run", () => ({ scenario: null, model: $("model").value }));
-  $("reset").onclick = act("/api/reset", () => ({}));
+  const reset = act("/api/reset", () => ({}));
+  document.querySelector(".head .reset").onclick = reset;
   $("kill").onclick = async () => {
     try { await api("/api/kill-switch", { on: $("kill").getAttribute("aria-pressed") !== "true" }); } catch (err) { showError(err); }
   };

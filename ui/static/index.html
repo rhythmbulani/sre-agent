@@ -21,7 +21,8 @@
   <div id="problems" role="alert" hidden></div>
 
   <section aria-labelledby="h-services">
-    <div class="head"><h2 id="h-services">Services</h2><p id="alerts"></p></div>
+    <div class="head"><h2 id="h-services">Services</h2><p id="alerts"></p>
+      <button class="reset" type="button">Reset services to normal</button></div>
     <div id="services"></div>
     <p class="muted"><span id="backing"></span> Charts show the last 10 minutes; the dashed line is where an alert starts.</p>
   </section>
@@ -38,7 +39,6 @@
       </form>
       <div class="row">
         <button id="respond" type="button">Respond to current alerts</button>
-        <button id="reset" type="button">Reset services</button>
       </div>
       <p id="form-error" class="error" role="alert"></p>
       <h2>Past incidents</h2>
