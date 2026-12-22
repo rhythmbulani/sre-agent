@@ -1,7 +1,8 @@
 """The investigation loop (phase 3: read-only).
 
     detect -> triage (fixed read tools, no LLM) -> gather (model picks read tools)
-           -> diagnose (ranked hypotheses + proposed fix) -> report
+           -> diagnose (ranked hypotheses + proposed fix; one second look if it wants to
+              restart a running service that was just deployed) -> report
 
 Every model call goes through `_ask`, which validates the reply, retries once
 with the validation errors, and escalates to a human if it is still invalid.
@@ -20,7 +21,13 @@ from pydantic import BaseModel, ValidationError
 from agent.audit import AuditLog
 from agent.detect import Incident
 from agent.llm.base import LLMOutputError, LLMProvider, LLMUnavailable
-from agent.prompts import Observation, diagnose_messages, gather_messages, retry_messages
+from agent.prompts import (
+    Observation,
+    diagnose_messages,
+    gather_messages,
+    retry_messages,
+    second_look_messages,
+)
 from agent.schemas import Diagnosis, GatherStep
 from agent.settings import Settings
 from agent.tools import ToolContext, UnknownTool, parse_call
@@ -34,6 +41,8 @@ TRIAGE = [
     ("query_metrics", {"metric": "error_rate", "minutes": 10}),
     ("query_metrics", {"metric": "p95_latency", "minutes": 10}),
 ]
+
+DEPLOY_WINDOW_S = 30 * 60  # same window as the get_recent_changes triage call
 
 
 class Escalation(Exception):
@@ -160,7 +169,41 @@ class Investigator:
         def build():
             return diagnose_messages(self.incident, self.observations, self.s.prompt_token_budget)
 
-        return self._ask("diagnose", build, Diagnosis, self._check_diagnosis)
+        diagnosis = self._ask("diagnose", build, Diagnosis, self._check_diagnosis)
+        doubt = self._restart_doubt(diagnosis)
+        if doubt is None or self.steps >= self.s.max_steps:
+            return diagnosis
+        # The model decides: whatever it answers the second time stands.
+        self._note(f"second look: {doubt}")
+        self.audit.write("second_look", reason=doubt)
+
+        def again():
+            return second_look_messages(build(), diagnosis.model_dump_json(), doubt)
+
+        try:
+            return self._ask("diagnose", again, Diagnosis, self._check_diagnosis)
+        except Escalation as exc:  # out of steps or time, or invalid: keep the first answer
+            self._note(f"second look failed ({exc}); keeping the first diagnosis")
+            return diagnosis
+
+    def _restart_doubt(self, d: Diagnosis) -> str | None:
+        """Small models like to restart things. If the service is still running and its
+        config was just deployed, a restart starts the same config again: ask once more."""
+        action = d.proposed_action
+        if action.tool != "restart_service":
+            return None
+        if any(c.state != "running" for c in self.ctx.docker.status(action.service)):
+            return None  # it really is down, a restart is reasonable
+        since = max(time.time() - DEPLOY_WINDOW_S, self.ctx.clean_since or 0)
+        changes = [
+            c for c in self.ctx.config.changes(since_epoch=since) if c["service"] == action.service
+        ]
+        if not changes or changes[-1]["kind"] != "deploy":
+            return None
+        return (
+            f"you want to restart {action.service}, but it is running and it had a config "
+            "deploy recently. A restart starts it with the same config."
+        )
 
     # ---- semantic checks beyond the schema ----------------------------
     def _check_gather(self, step: GatherStep) -> str | None:

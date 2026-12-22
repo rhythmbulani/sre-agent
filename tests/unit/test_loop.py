@@ -120,6 +120,45 @@ def test_citing_a_missing_observation_is_invalid(ctx):
     assert r.status == "diagnosed" and r.invalid_outputs == 1
 
 
+def deploy_ctx(tmp_path, state="running"):
+    ctx = make_ctx(
+        tmp_path, docker=FakeDocker(statuses={"orders": [status("orders", state=state)]})
+    )
+    ctx.config.deploy("orders", {"cache_max_items": 0}, reason="cache", author="ci")
+    return ctx
+
+
+RESTART = diagnosis("orders", "memory_leak")
+ROLLBACK = diagnosis("orders", "bad_config", tool="rollback_config")
+
+
+def test_restarting_a_running_service_after_its_deploy_gets_a_second_look(tmp_path):
+    r, llm = run(deploy_ctx(tmp_path), [done(), RESTART, ROLLBACK])
+    assert r.diagnosis.proposed_action.tool == "rollback_config"
+    assert "same config" in llm.calls[-1][0][-1].content
+    assert any("second look" in line for line in r.timeline)
+
+
+def test_the_model_may_stick_to_the_restart(tmp_path):
+    r, llm = run(deploy_ctx(tmp_path), [done(), RESTART, RESTART])
+    assert r.status == "diagnosed" and r.diagnosis.proposed_action.tool == "restart_service"
+    assert len(llm.calls) == 3  # asked once more, not again and again
+
+
+def test_a_failed_second_look_keeps_the_first_diagnosis(tmp_path):
+    r, _ = run(deploy_ctx(tmp_path), [done(), RESTART, "nope", "nope"])
+    assert r.status == "diagnosed" and r.diagnosis.proposed_action.tool == "restart_service"
+
+
+def test_no_second_look_for_a_stopped_service_or_after_a_rollback(tmp_path):
+    r, llm = run(deploy_ctx(tmp_path, state="exited"), [done(), RESTART])
+    assert r.status == "diagnosed" and len(llm.calls) == 2
+    ctx = deploy_ctx(tmp_path)
+    ctx.config.rollback("orders", reason="undo", author="ci")
+    r, llm = run(ctx, [done(), RESTART])
+    assert r.status == "diagnosed" and len(llm.calls) == 2
+
+
 def test_inconsistent_action_is_invalid(ctx):
     bad = diagnosis()
     bad["proposed_action"] = {"tool": "scale_service", "service": "payments"}  # no replicas

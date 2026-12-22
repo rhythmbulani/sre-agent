@@ -198,3 +198,15 @@ def retry_messages(messages: list[Message], raw: str, error: str) -> list[Messag
             "fixing exactly these problems.",
         ),
     ]
+
+
+def second_look_messages(messages: list[Message], raw: str, doubt: str) -> list[Message]:
+    return messages + [
+        Message("assistant", raw),
+        Message(
+            "user",
+            f"Check your answer: {doubt}\nIf the deploy caused the problem, the cause is "
+            "bad_config and the fix is rollback_config. If it did not, keep your answer and say "
+            "why in the rationale. Reply with the full diagnosis JSON again.",
+        ),
+    ]

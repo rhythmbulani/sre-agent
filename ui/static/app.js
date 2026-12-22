@@ -179,6 +179,7 @@
       case "llm_call": return ["gather", "summary"].includes(e.stage) ? null : line(`Model answered (${e.stage}) in ${secs(e.seconds)}`, `${e.prompt_tokens + e.completion_tokens} tokens`);
       case "llm_invalid": return line(`Model output was invalid (${e.stage}, attempt ${e.attempt})`, e.error);
       case "gather_abandoned": return line("Stopped gathering evidence and moved on to the diagnosis", e.reason);
+      case "second_look": return line("Asked the model to check its answer once more", e.reason);
       case "escalation": return line("Investigation stopped, handing over to a human", e.reason);
       case "decision": return diagnosisBody(e.diagnosis);
       case "action_skipped": return line("No action needed", e.reason);
