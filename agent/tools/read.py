@@ -95,9 +95,15 @@ class SearchLogs(Tool):
         minutes = ctx.clamp_minutes(args.minutes)
         lines = ctx.docker.logs(args.service, since_s=ctx.since_s(minutes))
         summary = summarize_logs(args.service, lines, minutes, args.min_level, args.contains)
+        note = ""
+        if not summary.patterns and args.min_level == "ERROR":
+            # "No errors" must not hide warnings: an overloaded service only logs warnings.
+            warnings = summarize_logs(args.service, lines, minutes, "WARNING", args.contains)
+            if warnings.patterns:
+                summary, note = warnings, "\n  (no ERROR lines; these are the warnings)"
         return ToolOutput(
             ok=True,
-            summary=summary.to_text(ctx.settings.max_tool_tokens),
+            summary=summary.to_text(ctx.settings.max_tool_tokens - 15) + note,  # 15: the note
             data={
                 "total_lines": summary.total_lines,
                 "by_level": summary.by_level,

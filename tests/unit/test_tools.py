@@ -93,6 +93,14 @@ def test_search_logs_reads_through_docker(tmp_path):
     assert '4x ERROR "boom"' in out.summary
 
 
+def test_asking_for_errors_still_shows_warnings_when_there_are_no_errors(tmp_path):
+    line = json.dumps({"level": "WARNING", "msg": "all workers busy"})
+    ctx = make_ctx(tmp_path, docker=FakeDocker(log_lines={"inventory": [line] * 3}))
+    out = run("search_logs", {"service": "inventory", "min_level": "ERROR"}, ctx)
+    assert '3x WARNING "all workers busy"' in out.summary
+    assert "no ERROR lines" in out.summary
+
+
 def test_service_status_shows_oom_kill(tmp_path):
     docker = FakeDocker(
         statuses={
