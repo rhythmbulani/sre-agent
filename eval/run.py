@@ -33,10 +33,10 @@ from injector.cases import ALL_CASES
 from injector.lab import Lab
 from injector.scenarios import EVAL_SCENARIOS
 
-# The 42 replay cases split across three machines (Kaggle, Colab, the laptop). The
-# laptop GPU is the slowest, so it gets a smaller share; interleaving keeps each
-# share a similar mix of easy, compound and false-alarm cases.
-_PATTERN = ["kaggle", "colab", "kaggle", "colab", "pc", "kaggle", "colab", "kaggle", "colab", "pc"]
+# The 42 replay cases split across Kaggle and Colab, interleaved so each share is a
+# similar mix of easy, compound and false-alarm cases. ("pc" is kept as an empty share:
+# the 19 Dec round also used the laptop GPU.)
+_PATTERN = ["kaggle", "colab"]
 
 
 def machine_split() -> dict[str, list[str]]:
