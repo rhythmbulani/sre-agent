@@ -6,7 +6,7 @@
       -> approval (medium/high risk)  -- rejected -> escalate
       -> execute (under the action lock, kill switch re-checked)
       -> verify recovery               -- not recovered -> escalate (no retry)
-      -> report
+      -> closing summary (optional) and report
 
 The model's output never reaches Docker directly: the proposed action is a
 validated enum-only object, turned into a typed tool call here, checked by the
@@ -26,6 +26,7 @@ from agent.llm.base import LLMProvider
 from agent.loop import InvestigationResult, Investigator
 from agent.policy import Decision, Policy, PolicyDenied
 from agent.schemas import ProposedAction
+from agent.summary import IncidentSummary, summarize
 from agent.tools import parse_call
 from agent.tools.base import ToolContext
 from agent.verify import Verifier, VerifyResult
@@ -45,6 +46,7 @@ class ResponseResult:
     reason: str | None = None
     seconds_to_recovery: float | None = None  # from the agent starting until verified
     report_path: str | None = None
+    summary: IncidentSummary | None = None
     notes: list[str] = field(default_factory=list)
 
 
@@ -65,8 +67,11 @@ class Responder:
         approver: Approver,
         policy: Policy | None = None,
         verifier: Verifier | None = None,
+        summarize: bool = False,  # off in the evaluation: one more model call per incident
     ):
         self.ctx = ctx
+        self.llm = llm
+        self.summarize = summarize
         self.investigator = Investigator(llm, ctx)
         self.approver = approver
         self.policy = policy or Policy(ctx.settings)
@@ -81,6 +86,8 @@ class Responder:
         def finish(status: str, reason: str | None = None) -> ResponseResult:
             res.status, res.reason = status, reason
             audit.write("response_end", status=status, reason=reason, executed=res.executed)
+            if self.summarize:
+                res.summary = summarize(self.llm, res, audit)
             res.report_path = self._report(res)
             return res
 
@@ -183,4 +190,6 @@ class Responder:
                 f"Time from investigation start to verified recovery: "
                 f"{res.seconds_to_recovery:.0f}s."
             )
-        return self.investigator.write_report(inv, actions or None, outcome, follow)
+        return self.investigator.write_report(
+            inv, actions or None, outcome, follow, res.summary.text() if res.summary else None
+        )

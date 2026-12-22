@@ -57,12 +57,21 @@ class ToolContext:
     # Set during an investigation: logs and metrics older than this belong to an
     # earlier, unrelated period and are left out (they confused the model).
     not_before: float | None = None
+    # Set after a demo reset: nothing before this moment belongs to the incident, not
+    # even as a baseline. Without it, back-to-back runs show the model the last one.
+    clean_since: float | None = None
 
     def clamp_minutes(self, minutes: int, minimum: int = 1) -> int:
         if self.not_before is None:
             return minutes
         available = math.ceil((time.time() - self.not_before) / 60)
         return max(minimum, min(minutes, available))
+
+    def since_s(self, minutes: int) -> int:
+        """A look-back window in seconds that never reaches past the last reset."""
+        if self.clean_since is None:
+            return minutes * 60
+        return max(1, min(minutes * 60, int(time.time() - self.clean_since)))
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ToolContext:

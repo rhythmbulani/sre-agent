@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 import httpx
 
@@ -73,6 +74,10 @@ def print_response(res) -> None:
         print(f"reason: {res.reason}")
     if res.seconds_to_recovery is not None:
         print(f"time to recovery: {res.seconds_to_recovery:.0f}s")
+    if res.summary:
+        print(f"\nissue:    {res.summary.issue}")
+        print(f"cause:    {res.summary.cause}")
+        print(f"solution: {res.summary.resolution}\n")
     print(f"report: {res.report_path}")
 
 
@@ -90,7 +95,9 @@ def handle(settings: Settings, ctx: ToolContext, incident, act: bool, approve_al
         return result, None
     from agent.respond import Responder
 
-    res = Responder(make_provider(settings), ctx, make_approver(approve_all)).respond(incident)
+    res = Responder(
+        make_provider(settings), ctx, make_approver(approve_all), summarize=True
+    ).respond(incident)
     print_result(res.investigation, act=True)
     print_response(res)
     return res.investigation, res
@@ -133,8 +140,9 @@ def cmd_scenario(settings: Settings, sid: str, keep: bool, act=False, approve_al
     if not lab.reset(wait=True):
         print("stack did not reset cleanly")
         return 1
-    scenario.inject(lab)
     ctx = ToolContext.from_settings(settings)
+    ctx.clean_since = time.time()
+    scenario.inject(lab)
     incident = wait_for_incident(ctx.prom, timeout_s=240, only=set(scenario.expected_alerts))
     if incident is None:
         print("expected alert never fired")

@@ -1,11 +1,13 @@
 """Every tool, against fakes. Checks behaviour, validation, scope and token caps."""
 
 import json
+import time
 
 import httpx
 import pytest
 
 from agent.infra.docker_gateway import ContainerEvent, ScopeError
+from agent.infra.prometheus import Series
 from agent.summarize.text import estimate_tokens
 from agent.tools import TOOLS, Risk, UnknownTool, ValidationError, parse_call, schemas
 from tests.unit.fakes import FakeDocker, FakeProm, make_ctx, series, status
@@ -288,3 +290,34 @@ def test_dependency_up_for_a_leaf_service_is_not_reported_as_down(tmp_path):
         out = tool(args, ctx).summary
         assert f"{service} does not export {metric}" in out and "no data" not in out
     assert ctx.prom.queries == []
+
+
+# ---- back-to-back demo runs -------------------------------------------------
+
+
+def test_nothing_from_before_the_last_reset_is_shown(tmp_path):
+    """Seen live: a memory-leak run cited errors from the incident just before it."""
+    now = time.time()
+
+    class Docker(FakeDocker):
+        def logs(self, service, since_s):
+            self.calls.append(("logs", since_s))
+            return []
+
+        def events(self, since_s):
+            self.calls.append(("events", since_s))
+            return []
+
+    points = [(now - 100, 1.0), (now - 40, 0.0), (now - 10, 0.0)]
+    prom = FakeProm({"http_requests_total": [Series({"service": "orders"}, points)]})
+    ctx = make_ctx(tmp_path, prom=prom, docker=Docker())
+    ctx.config.deploy("payments", {"error_rate": 0.4}, reason="old incident", author="ci")
+    ctx.clean_since = ctx.not_before = now - 60
+    metrics = run("query_metrics", {"metric": "error_rate"}, ctx)
+    assert "100" not in metrics.summary and "peak 0.0%" in metrics.summary
+    run("search_logs", {"service": "orders", "minutes": 10}, ctx)
+    time.sleep(0.01)
+    ctx.clean_since = time.time()  # a reset right after that deploy
+    assert "old incident" not in run("get_recent_changes", {}, ctx).summary
+    assert ctx.docker.calls[0][0] == "logs" and ctx.docker.calls[0][1] <= 61
+    assert ctx.docker.calls[1] == ("events", 1)

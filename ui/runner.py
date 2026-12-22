@@ -197,6 +197,7 @@ class Runner:
             if run["error"]:
                 return
             run["status"] = None
+            ctx.clean_since = time.time()
             self._phase(run, "injecting")
             scenario.inject(self.lab)
         self._phase(run, "waiting_for_alert")
@@ -207,7 +208,8 @@ class Runner:
             return
         run["incident_id"] = incident.id
         self._phase(run, "responding")
-        res = self.make_responder(self.make_llm(settings), ctx, self.approver).respond(incident)
+        responder = self.make_responder(self.make_llm(settings), ctx, self.approver, summarize=True)
+        res = responder.respond(incident)
         run["status"] = res.status
         run["seconds_to_recovery"] = res.seconds_to_recovery
         run["score"] = score(scenario, res) if scenario else None

@@ -176,7 +176,7 @@
       case "incident_start": return line(`Alert received: ${e.alerts.map((a) => `${a.name} on ${a.service}`).join(", ")}`, e.alerts.map((a) => a.summary).join("; "));
       case "thought": return line(`Model: “${e.text}”`);
       // While gathering, the thought right after it says more than the call itself.
-      case "llm_call": return e.stage === "gather" ? null : line(`Model answered (${e.stage}) in ${secs(e.seconds)}`, `${e.prompt_tokens + e.completion_tokens} tokens`);
+      case "llm_call": return ["gather", "summary"].includes(e.stage) ? null : line(`Model answered (${e.stage}) in ${secs(e.seconds)}`, `${e.prompt_tokens + e.completion_tokens} tokens`);
       case "llm_invalid": return line(`Model output was invalid (${e.stage}, attempt ${e.attempt})`, e.error);
       case "gather_abandoned": return line("Stopped gathering evidence and moved on to the diagnosis", e.reason);
       case "escalation": return line("Investigation stopped, handing over to a human", e.reason);
@@ -297,6 +297,16 @@
     $("outcome").replaceChildren(el("h3", { className: `status ${cls}`, textContent: title }), ...lines.map((t) => el("p", { textContent: t })));
   }
 
+  function renderSummary(run) {
+    const s = run.events.find((e) => e.kind === "summary");
+    $("summary").hidden = !s;
+    if (!s) return;
+    const parts = [["What was the issue", s.issue], ["What caused it", s.cause], ["How it was solved", s.resolution]];
+    $("summary").replaceChildren(
+      el("h3", { id: "h-summary", textContent: "Summary" }),
+      el("dl", { style: "margin:0" }, ...parts.flatMap(([q, a]) => [el("dt", { textContent: q }), el("dd", { textContent: a })])));
+  }
+
   function renderReport(text) {
     $("report").hidden = !text;
     if (!text || $("report").dataset.text === text) return;
@@ -308,7 +318,7 @@
       else if (raw.startsWith("- ")) {
         if (out.at(-1)?.tagName !== "UL") out.push(el("ul"));
         out.at(-1).append(el("li", { textContent: raw.slice(2) }));
-      } else if (raw.trim()) out.push(el("p", { textContent: raw.replace(/^_|_$/g, "") }));
+      } else if (raw.trim()) out.push(el("p", { textContent: raw.replace(/^_|_$|\*\*/g, "") }));
     }
     $("report").querySelector("article").replaceChildren(...out);
   }
@@ -323,7 +333,7 @@
     if (run.phase !== "responding") return `${WORKING[run.phase] || run.phase}… ${since(run.phases.at(-1)?.at || run.started_at)}`;
     const e = run.events.at(-1);
     if (!e) return "Starting the investigation…";
-    const what = e.kind === "action_start" ? "Applying the fix" : e.kind === "action_result" ? "Checking that the system really recovered" : e.kind === "tool_call" ? "Running the check" : `The model (${run.model}) is thinking`;
+    const what = e.kind === "response_end" ? "The model is writing the summary" : e.kind === "action_start" ? "Applying the fix" : e.kind === "action_result" ? "Checking that the system really recovered" : e.kind === "tool_call" ? "Running the check" : `The model (${run.model}) is thinking`;
     return `${what}… ${since(Date.parse(e.ts) / 1000)}`;
   }
 
@@ -340,6 +350,7 @@
     $("h-run").textContent = run.past ? `Past incident ${run.incident_id}` : run.kind === "reset" ? "Reset" : run.scenario ? `${run.scenario.id}: ${run.scenario.title}` : "Responding to current alerts";
     if (run.kind === "reset") $("steps").replaceChildren(); else renderSteps(run);
     renderOutcome(run);
+    renderSummary(run);
     renderTimeline(run.incident_id || run.started_at, run.events);
     renderReport(run.report);
     $("working").textContent = run.past ? "" : workingText(run);

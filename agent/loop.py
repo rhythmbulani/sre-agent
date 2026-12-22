@@ -75,7 +75,7 @@ class Investigator:
     def investigate(self, incident: Incident, write_report: bool = True) -> InvestigationResult:
         self._reset(incident)
         # Only look at the incident's own time window (plus a few minutes of baseline).
-        self.ctx.not_before = incident.started_at - 180
+        self.ctx.not_before = max(incident.started_at - 180, self.ctx.clean_since or 0)
         audit = self.audit
         audit.write(
             "incident_start", alerts=[a.__dict__ for a in incident.alerts], model=self.llm.name
@@ -265,6 +265,7 @@ class Investigator:
         actions_taken: list[str] | None = None,
         outcome: str | None = None,
         extra_follow_ups: list[str] | None = None,
+        summary: str | None = None,
     ) -> str | None:
         d = r.diagnosis
         if d:
@@ -304,6 +305,8 @@ class Investigator:
                 actions_taken=actions_taken or ["none"],
                 outcome=(outcome or r.escalation_reason or "escalated")[:500],
             )
+        if summary:
+            args["summary"] = summary[:1500]
         args["incident_id"] = r.incident.id
         args["follow_ups"] = [
             f"Investigation: {r.steps} model calls, {r.tokens} tokens, "

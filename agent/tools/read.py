@@ -65,8 +65,11 @@ class QueryMetrics(Tool):
                 f"{args.service} is up: use get_service_status.",
             )
         query = build_query(args.metric, args.service)
-        minutes = ctx.clamp_minutes(args.minutes, minimum=3)
+        minutes = ctx.clamp_minutes(args.minutes, minimum=1 if ctx.clean_since else 3)
         series = ctx.prom.query_range(query, minutes)
+        if ctx.clean_since:  # whole minutes can reach slightly past the reset
+            for s in series:
+                s.points = [p for p in s.points if p[0] >= ctx.clean_since]
         lines = summarize_series(args.metric, series, minutes)
         return ToolOutput(
             ok=True, summary="\n".join(lines), data={"query": query, "series": len(series)}
@@ -89,7 +92,7 @@ class SearchLogs(Tool):
 
     def run(self, args: Input, ctx: ToolContext) -> ToolOutput:
         minutes = ctx.clamp_minutes(args.minutes)
-        lines = ctx.docker.logs(args.service, since_s=minutes * 60)
+        lines = ctx.docker.logs(args.service, since_s=ctx.since_s(minutes))
         summary = summarize_logs(args.service, lines, minutes, args.min_level, args.contains)
         return ToolOutput(
             ok=True,
@@ -159,7 +162,8 @@ class GetRecentChanges(Tool):
 
     def run(self, args: Input, ctx: ToolContext) -> ToolOutput:
         now = time.time()
-        since = now - args.minutes * 60
+        window_s = ctx.since_s(args.minutes)
+        since = max(now - window_s, ctx.clean_since or 0)
         rows: list[tuple[float, str]] = []
         for c in ctx.config.changes(since_epoch=since):
             diff = "; ".join(f"{k} {v['from']!r}->{v['to']!r}" for k, v in c["diff"].items())
@@ -171,7 +175,7 @@ class GetRecentChanges(Tool):
                     f"{sanitize(c['author'], 30)})",
                 )
             )
-        for e in ctx.docker.events(since_s=args.minutes * 60):
+        for e in ctx.docker.events(since_s=window_s):
             exit_code = f" exit {e.exit_code}" if e.exit_code not in (None, "") else ""
             rows.append((e.time, f"container {e.action} {e.service}{exit_code}"))
         rows.sort()

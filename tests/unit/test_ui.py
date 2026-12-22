@@ -69,9 +69,11 @@ def world(tmp_path):
     ctx.settings.verify_poll_s = 0
     rollback = diagnosis(cause="bad_config", tool="rollback_config")
 
-    def responder(llm, c, approver):
+    def responder(llm, c, approver, summarize):
         # The fake HTTP client answers 200, so the smoke check passes.
-        return Responder(llm, c, approver, verifier=Verifier(c, sleep=lambda _: None))
+        return Responder(
+            llm, c, approver, verifier=Verifier(c, sleep=lambda _: None), summarize=summarize
+        )
 
     runner = Runner(
         ctx.settings,
@@ -144,6 +146,8 @@ def test_inject_approve_recover(world):
     assert run["status"] == "recovered" and run["error"] is None
     assert run["score"]["cause_ok"] and run["score"]["fix_ok"]
     assert "rollback_config" in run["report"]
+    summary = next(e for e in run["events"] if e["kind"] == "summary")
+    assert summary["resolution"] in run["report"]
     assert world.ctx.config.read("payments")["error_rate"] == 0.0
     kinds = [e["kind"] for e in run["events"]]
     assert kinds.index("approval") < kinds.index("action_start") < kinds.index("verify")
@@ -166,7 +170,7 @@ def test_kill_switch_beats_an_approval(world):
     assert "kill switch is on" in on["kill_switch"]
     world.post("/api/approval", json={"id": req["id"], "approved": True}, headers=HEADERS)
     run = wait_for_end(world)
-    assert run["status"] == "escalated" and "kill switch" in run["events"][-1]["reason"]
+    assert run["status"] == "escalated" and "kill switch" in run["events"][-1]["resolution"]
     assert world.ctx.config.read("payments")["error_rate"] == 0.4
     off = world.post("/api/kill-switch", json={"on": False}, headers=HEADERS).json()
     assert off["kill_switch"] is None

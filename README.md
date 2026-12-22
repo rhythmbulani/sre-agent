@@ -165,7 +165,10 @@ Shows live health, error rate and latency per service. Pick an issue and press
 alert, then shows every check, model answer, diagnosis, policy decision, fix and
 verification as they happen. Medium- and high-risk fixes wait for **Approve** or
 **Reject** on the page (no answer in 10 minutes counts as a rejection). At the end
-it compares the agent's answer with what was really injected and shows the report.
+it shows a short summary (what the issue was, what caused it, how it was solved),
+compares the agent's answer with what was really injected, and shows the report.
+The model writes the issue and cause; how it ended comes from the recorded
+verification, so the summary can't claim a fix that wasn't confirmed.
 
 The console adds no new powers: it runs the same `Responder` and policy engine as
 the CLI, and reads progress from the audit log. It listens on 127.0.0.1 only and
