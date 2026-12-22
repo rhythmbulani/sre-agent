@@ -1,5 +1,13 @@
 # Evaluation results: 42 recorded incidents
 
+> **These results are out of date.** They were measured before 22 Dec 2026, when the
+> scenarios changed so that a restart no longer clears faults it shouldn't. Then, a
+> restart was the right fix for 6 of the 10 real scenarios; now it is for 3 (5 need a
+> rollback, 2 need more replicas). The agent's fix rules, evidence window and recovery
+> check changed too, so every agent number has to be measured again. The recorded
+> snapshots of the changed cases (S05, S06, S07, S10 and what builds on them) are from
+> the old scenarios and have to be recorded again first.
+
 Llama 3.1 8B (Ollama 0.40.24, model id 46e0c10c039e, temperature 0, seed 42) vs the rule-based baseline, one run per case, replayed from the snapshots in eval/snapshots. The agent ran on a Kaggle T4, a Colab T4 and an RTX 3050 laptop (shares from `eval.run.machine_split`). The diagnosis time is the agent's median on the T4s plus the laptop. Phase 3 is read-only: fixes are proposed and scored, not executed.
 
 Reproduce: `python -m eval.report eval/results/*.jsonl`

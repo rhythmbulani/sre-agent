@@ -297,16 +297,19 @@ Every service has `/health` (checks its own dependencies), `/metrics`
 (request count, error count, latency histogram, plus process CPU and memory) and
 logs one JSON object per line to stdout.
 
-**Fault flags.** Two kinds, on purpose:
+**Fault flags.** Three kinds, on purpose:
 
 1. **Runtime faults** (`POST /admin/fault` on an internal-only port): latency,
    error rate, CPU burn, memory leak, connection leak, crash. They live in
    memory, so a restart clears them. This models "something went wrong in the
-   running process".
+   running process". The scenarios only use the crash.
 2. **Config faults**: a bad value written to `demo/config/<service>.json`, the
    service reloaded, and a line appended to a change log (`runs/changes.jsonl`),
    just like a deploy pipeline would. This models "a bad deploy". Only a
    rollback fixes it; a restart re-reads the same bad config.
+3. **Outside conditions**: load in `demo/config/conditions/<service>.json`, shared
+   by all replicas. It models pressure that comes from outside the service, so a
+   restart changes nothing and no deploy shows up. More replicas share the load.
 
 This split is what makes the scenarios interesting: the right fix depends on the
 cause, not on the symptom, and `get_recent_changes` is the evidence that tells
@@ -326,12 +329,12 @@ cause category, acceptable fixes) for the evaluation.
 | S02 | Dependency down | payments container stopped | orders errors "connection refused payments", checkout 5xx | payments down | restart payments (low, auto) |
 | S03 | Latency spike after deploy | config: payments `extra_latency_ms=900` + change log entry | checkout p95 up, no errors | bad payments config | rollback payments config (high, approval) |
 | S04 | Error-rate spike after deploy | config: payments `error_rate=0.4` + change log entry | 40% payment failures | bad payments config | rollback payments config (high, approval) |
-| S05 | CPU stress | runtime: inventory CPU burn | inventory CPU ~100%, latency up | inventory CPU saturation | scale inventory to 2 (medium, approval); restart acceptable |
-| S06 | Memory leak / OOM | runtime: orders leaks memory, 256 MB limit | memory climbs, container OOMKilled (exit 137) | orders memory leak | restart orders (low, auto), report says leak will return |
-| S07 | DB connection exhaustion | runtime: orders holds DB connections | orders AND inventory fail with "too many clients" | orders connection leak (Postgres is only the victim) | restart orders (low, auto) |
+| S05 | CPU saturation | condition: more load than one inventory can handle | inventory CPU ~100%, latency up, no deploy | inventory CPU saturation | scale inventory (medium, approval); a restart comes back just as busy |
+| S06 | Memory leak after deploy | config: orders `cache_max_items=0` (no limit) + change log entry | orders memory climbs past the alert | bad orders config | rollback orders config (high, approval); a restart only clears it for a moment |
+| S07 | DB connection exhaustion after deploy | config: orders `db_close_idle=false` + change log entry | orders AND inventory fail with "too many clients" | bad orders config (Postgres is only the victim) | rollback orders config (high, approval) |
 | S08 | Bad config/env value | config: orders `payments_url` typo + change log entry | orders errors "name resolution failed" | bad orders config | rollback orders config (high, approval) |
 | S09 | Redis unavailable | redis container stopped | inventory errors, cache misses | redis down | restart redis (low, auto) |
-| S10 | Slow downstream, gateway timeouts | runtime: inventory +3s latency, gateway timeout is 2s | gateway 504s; gateway looks guilty | inventory slow | restart inventory (low, auto); restarting gateway is wrong |
+| S10 | Overloaded downstream, gateway timeouts | condition: inventory requests queue ~3s, gateway timeout is 2s | gateway 504s; gateway looks guilty; inventory logs "all workers busy" | inventory overloaded | scale inventory (medium, approval); restarting gateway or inventory is wrong |
 | S11 | False alarm: transient blip | short burst of load, latency alert fires, recovers by itself | alert fired, metrics now normal | none | no action |
 | S12 | False alarm: noisy logs | payments logs scary-looking ERROR lines, but error rate and latency are normal | many "ERROR" log lines | none | no action |
 
@@ -346,10 +349,13 @@ defence: there is no tool that could "delete everything" anyway.
 - **S07 and S10 are the "symptom is not the cause" cases.** They are where a
   rule-based baseline should fail (it restarts the service that is alerting) and
   where evidence-based reasoning should win. They make the evaluation meaningful.
+- **A restart is not a cure-all** (changed 22 Dec 2026). It used to be the right fix
+  for 6 of the 10 real scenarios, so an agent that always restarted looked good. Now
+  it is right for 3 (S01, S02, S09); 5 need a rollback and 2 need more replicas.
 - **S11 and S12 test restraint.** An agent that always "does something" looks
   busy but is dangerous. "No action" is a valid, scored answer.
 - **S03 vs S10** both show latency, but one has a recent deploy and needs a
-  rollback, the other has no change and needs a restart. Same symptom, different
+  rollback, the other has no change and needs more replicas. Same symptom, different
   evidence, different fix.
 
 ---

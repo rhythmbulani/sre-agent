@@ -1,5 +1,13 @@
 # Live acting evaluation (phase 5)
 
+> **These results are out of date.** They were measured before 22 Dec 2026, when the
+> scenarios changed so that a restart no longer clears faults it shouldn't. Then, a
+> restart was the right fix for 6 of the 10 real scenarios; now it is for 3 (5 need a
+> rollback, 2 need more replicas). The agent's fix rules, evidence window and recovery
+> check changed too, so every agent number has to be measured again. The recorded
+> snapshots of the changed cases (S05, S06, S07, S10 and what builds on them) are from
+> the old scenarios and have to be recorded again first.
+
 Real actions on the live stack: the 12 scenarios plus the 4 other false alarms, one run each. Llama 3.1 8B on CPU (no GPU in this environment) vs the rule-based baseline. Both go through the same policy, execution and verification code. Approvals were given automatically so cases don't wait on a person; the other policy rules still applied. Time to recovery runs from the alert to verified recovery.
 
 Reproduce: `python -m eval.act --system agent` (needs the stack and Ollama); table: `python -m eval.act --report eval/results/act-*.jsonl`
