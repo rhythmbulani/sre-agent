@@ -319,5 +319,23 @@ def test_nothing_from_before_the_last_reset_is_shown(tmp_path):
     time.sleep(0.01)
     ctx.clean_since = time.time()  # a reset right after that deploy
     assert "old incident" not in run("get_recent_changes", {}, ctx).summary
-    assert ctx.docker.calls[0][0] == "logs" and ctx.docker.calls[0][1] <= 61
-    assert ctx.docker.calls[1] == ("events", 1)
+    assert ctx.docker.calls[0][0] == "logs" and ctx.docker.calls[0][1] <= 62
+    assert ctx.docker.calls[1][0] == "events" and ctx.docker.calls[1][1] <= 2
+
+
+def test_a_deploy_right_after_the_reset_is_seen(tmp_path):
+    """Seen live: rounding to whole seconds hid the deploy that caused S03."""
+    ctx = make_ctx(tmp_path)
+    ctx.clean_since = time.time()
+    ctx.config.deploy("payments", {"extra_latency_ms": 900}, reason="tune retry", author="ci")
+    time.sleep(0.9)
+    assert "config deploy payments" in run("get_recent_changes", {}, ctx).summary
+
+
+def test_container_exits_are_found_after_docker_forgot_the_event(tmp_path):
+    from datetime import UTC, datetime
+
+    ended = datetime.fromtimestamp(time.time() - 300, UTC).isoformat().replace("+00:00", "Z")
+    gone = status("payments", state="exited", exit_code=1, finished_at=ended)
+    ctx = make_ctx(tmp_path, docker=FakeDocker(statuses={"payments": [gone]}))
+    assert "5m ago: container die payments exit 1" in run("get_recent_changes", {}, ctx).summary

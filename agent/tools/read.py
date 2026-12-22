@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from agent.infra.docker_gateway import ContainerEvent
 from agent.summarize.logs import summarize_logs
 from agent.summarize.metrics import METRICS, build_query, summarize_series
 from agent.summarize.text import sanitize
@@ -162,8 +163,7 @@ class GetRecentChanges(Tool):
 
     def run(self, args: Input, ctx: ToolContext) -> ToolOutput:
         now = time.time()
-        window_s = ctx.since_s(args.minutes)
-        since = max(now - window_s, ctx.clean_since or 0)
+        since = max(now - args.minutes * 60, ctx.clean_since or 0)
         rows: list[tuple[float, str]] = []
         for c in ctx.config.changes(since_epoch=since):
             diff = "; ".join(f"{k} {v['from']!r}->{v['to']!r}" for k, v in c["diff"].items())
@@ -175,7 +175,8 @@ class GetRecentChanges(Tool):
                     f"{sanitize(c['author'], 30)})",
                 )
             )
-        for e in ctx.docker.events(since_s=window_s):
+        events = ctx.docker.events(since_s=ctx.since_s(args.minutes))
+        for e in [*events, *self._from_state(ctx, events, since)]:
             exit_code = f" exit {e.exit_code}" if e.exit_code not in (None, "") else ""
             rows.append((e.time, f"container {e.action} {e.service}{exit_code}"))
         rows.sort()
@@ -189,6 +190,21 @@ class GetRecentChanges(Tool):
         # Most recent last; if capped, keep the most recent events.
         lines = lines[-15:]
         return ToolOutput(ok=True, summary="\n".join(lines), data={"count": len(rows)})
+
+    @staticmethod
+    def _from_state(ctx: ToolContext, seen: list, since: float) -> list[ContainerEvent]:
+        """Starts and exits read from the containers themselves. Docker only keeps its last
+        256 events, and health checks fill that in about a minute, so older ones are gone."""
+        known = {(e.service, e.action) for e in seen}
+        out = []
+        for service in ReadTarget.__args__:
+            for c in ctx.docker.status(service):
+                ended, started = _iso_to_epoch(c.finished_at), _iso_to_epoch(c.started_at)
+                if ended and ended >= since and (service, "die") not in known:
+                    out.append(ContainerEvent(ended, service, "die", str(c.exit_code)))
+                if started and started >= since and (service, "start") not in known:
+                    out.append(ContainerEvent(started, service, "start", None))
+        return out
 
 
 class RunSmokeCheck(Tool):

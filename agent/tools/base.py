@@ -68,10 +68,11 @@ class ToolContext:
         return max(minimum, min(minutes, available))
 
     def since_s(self, minutes: int) -> int:
-        """A look-back window in seconds that never reaches past the last reset."""
+        """A look-back window for Docker, which only takes whole seconds. Rounded up: seeing
+        a second too much is harmless, missing the deploy that caused the incident is not."""
         if self.clean_since is None:
             return minutes * 60
-        return max(1, min(minutes * 60, int(time.time() - self.clean_since)))
+        return min(minutes * 60, math.ceil(time.time() - self.clean_since) + 1)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ToolContext:
