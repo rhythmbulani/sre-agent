@@ -24,6 +24,7 @@ from pathlib import Path
 from agent.infra.docker_gateway import ACTIONABLE_SERVICES, APP_SERVICES, MAX_REPLICAS
 from agent.settings import Settings
 from agent.tools.base import Risk, Tool, ToolInput
+from common.fsutil import atomic_write_text
 
 # The only write actions that exist, and the services each may touch.
 ALLOWED: dict[str, tuple[str, ...]] = {
@@ -75,9 +76,7 @@ class Policy:
     def record_action(self, service: str) -> None:
         data = self._cooldowns()
         data[service] = self.clock()
-        tmp = self.cooldown_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, self.cooldown_file)
+        atomic_write_text(self.cooldown_file, json.dumps(data))
 
     def lock_held(self) -> bool:
         if not self.lock_file.exists():

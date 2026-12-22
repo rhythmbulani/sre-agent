@@ -14,12 +14,12 @@ are renamed into place so a service never reads a half-written file.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from common.fsutil import atomic_write_text
 
 SERVICES = ("gateway", "orders", "payments", "inventory")
 
@@ -53,12 +53,7 @@ def _now() -> str:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.chmod(tmp, 0o644)  # mkstemp makes it owner-only; containers may run as another user
-    os.replace(tmp, path)
+    atomic_write_text(path, text)
 
 
 class ConfigStore:

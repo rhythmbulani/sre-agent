@@ -9,8 +9,6 @@ a guardrail on its own, independent of the policy engine that comes later.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,6 +16,8 @@ from pathlib import Path
 
 import docker
 from docker.errors import DockerException
+
+from common.fsutil import atomic_write_text
 
 APP_SERVICES = ("gateway", "orders", "payments", "inventory")
 ACTIONABLE_SERVICES = (*APP_SERVICES, "redis")  # may be restarted
@@ -192,11 +192,8 @@ class DockerGateway:
         self.prom_targets_dir.mkdir(parents=True, exist_ok=True)
         path = self.prom_targets_dir / f"{service}.json"
         groups = [{"targets": [f"{n}:8000" for n in names], "labels": {"service": service}}]
-        fd, tmp = tempfile.mkstemp(dir=self.prom_targets_dir, prefix=".tmp-")
-        with os.fdopen(fd, "w") as f:
-            json.dump(groups if names else [], f)
-        os.chmod(tmp, 0o644)  # mkstemp makes it owner-only; Prometheus runs as another user
-        os.replace(tmp, path)
+        # 0644 so Prometheus (another user) can read it; retries for Windows file locks.
+        atomic_write_text(path, json.dumps(groups if names else []))
 
 
 __all__ = [
