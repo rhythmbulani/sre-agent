@@ -184,6 +184,9 @@ compares the agent's answer with what was really injected, and shows the report.
 The model writes the issue and cause; how it ended comes from the recorded
 verification, so the summary can't claim a fix that wasn't confirmed.
 
+**Reset services to normal** clears every injected issue by hand, for example after a
+fix that didn't work. Injecting the next issue also resets first, so you never have to.
+
 The console adds no new powers: it runs the same `Responder` and policy engine as
 the CLI, and reads progress from the audit log. It listens on 127.0.0.1 only and
 refuses requests from other websites. Change the port with `--port` or
