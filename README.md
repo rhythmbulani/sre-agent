@@ -42,27 +42,24 @@ diagnosed, the rollback is approved, run, and verified.
 
 ## Results
 
-> **The numbers below are out of date.** They were measured before 22 Dec 2026, when the
-> scenarios changed so that a restart no longer clears faults it shouldn't. Then, a
-> restart was the right fix for 6 of the 10 real scenarios; now it is for 3 (5 need a
-> rollback, 2 need more replicas). The agent's fix rules, evidence window and recovery
-> check changed too, so every agent number has to be measured again. The recorded
-> snapshots of the changed cases (S05, S06, S07, S10 and what builds on them) are from
-> the old scenarios and have to be recorded again first.
-
 On 42 injected incidents (12 scenarios, 22 variants and 8 compound incidents
 with 2 or 3 faults at once), Llama 3.1 8B against a rule-based alerting
-baseline, one run each:
+baseline, one run each, replayed from snapshots recorded on 22 Dec 2026:
 
 | | Agent | Rule-based baseline |
 |---|---|---|
-| Correct fix chosen | **69%** (29/42) | 40% (17/42) |
-| Root cause ranked first | **60%** (25/42) | 31% (13/42) |
-| Symptom-not-cause incidents, correct fix | **70%** (7/10) | 10% (1/10) |
-| Compound incidents, correct fix | **100%** (8/8) | 50% (4/8) |
-| Unneeded actions proposed | **31%** (13/42) | 55% (23/42) |
+| Correct fix chosen | **81%** (34/42) | 33% (14/42) |
+| Real incidents, correct fix | **94%** (34/36) | 39% (14/36) |
+| Root cause ranked first | **67%** (28/42) | 33% (14/42) |
+| Symptom-not-cause incidents, correct fix | **90%** (9/10) | 0% (0/10) |
+| Compound incidents, correct fix | **88%** (7/8) | 50% (4/8) |
+| Unneeded actions proposed | **19%** (8/42) | 60% (25/42) |
 | False alarms left alone | 0% (0/6) | 0% (0/6) |
-| Median time to diagnosis | 33 s on a T4 GPU | instant |
+| Median time to diagnosis | 34 s on a T4 GPU | instant |
+
+Executing the fixes on the live stack (12 scenarios, approvals automatic), the
+agent brought 9 of 10 real incidents back to verified health against 4 of 10
+for the baseline. See [ACT.md](eval/results/ACT.md) for the times.
 
 Full per-case table and raw results: [eval/results](eval/results/README.md).
 False alarms are the weak spot: the agent still proposes a fix for them.
